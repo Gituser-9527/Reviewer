@@ -28,6 +28,8 @@ npm install
 
 分别打开两个终端。
 
+仓库根目录没有 `npm run dev`。该命令不会同时启动服务；请始终在仓库根目录分别使用下面两个命令启动 Web 与 API。
+
 启动 API，默认监听 `http://localhost:3001`：
 
 ```bash

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { emptyJobFacts, normalizeAuditText, YamlRuleEngine } from '@job-compliance/core';
 import { parse, stringify } from 'yaml';
@@ -9,6 +10,7 @@ import type { ManagedRuleInput, RuleStatus } from './schemas.js';
 
 const execFileAsync = promisify(execFile);
 const yamlFilePattern = /\.ya?ml$/iu;
+const repositoryRootDirectory = fileURLToPath(new URL('../../../../', import.meta.url));
 
 interface RuleFileDocument {
   jurisdiction: string;
@@ -119,7 +121,7 @@ export class FileRuleManagementStore {
   private readonly evalCommand: string[];
 
   constructor(options: FileRuleManagementStoreOptions = {}) {
-    this.rootDirectory = resolve(options.rootDirectory ?? process.cwd(), 'rules');
+    this.rootDirectory = resolve(options.rootDirectory ?? repositoryRootDirectory, 'rules');
     this.evalCommand =
       typeof options.evalCommand === 'string'
         ? options.evalCommand.split(/\s+/u)
