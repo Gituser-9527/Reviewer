@@ -1,5 +1,8 @@
 'use client';
 
+import { authenticatedFetch } from '../auth/client';
+
+
 import { useEffect, useState } from 'react';
 
 type CheckStatus = 'pass' | 'warn' | 'fail';
@@ -55,7 +58,7 @@ const statusLabels: Record<CheckStatus, string> = {
 };
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await authenticatedFetch(url, init);
   if (!response.ok) {
     const body = (await response.json().catch(() => undefined)) as
       | { error?: { message?: string } }

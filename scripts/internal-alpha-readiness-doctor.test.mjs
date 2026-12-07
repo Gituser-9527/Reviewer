@@ -13,7 +13,7 @@ const requiredFiles = new Set([
   'docs/internal-alpha/ALPHA_READINESS_DOCTOR_DESIGN.md',
 ]);
 const packageJson = JSON.stringify({ scripts: { 'doctor:internal-alpha': 'node scripts/internal-alpha-doctor.mjs', 'doctor:internal-alpha-readiness': 'node scripts/internal-alpha-readiness-doctor.mjs' } });
-const manifest = JSON.stringify({ version: '0.1.0', permissions: ['activeTab', 'storage', 'tabs'] });
+const manifest = JSON.stringify({ version: '0.1.0', permissions: ['activeTab', 'identity', 'storage', 'tabs'] });
 
 function createFs(files = requiredFiles, content = {}) {
   return {

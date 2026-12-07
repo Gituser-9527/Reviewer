@@ -29,6 +29,8 @@ npm ci
 
 ## 本地启动
 
+正式登录不提供默认管理员或匿名注册。先完成数据库迁移，再通过受控管理员命令开通账号和租户成员关系；Web/扩展配置与操作说明见 [认证运行手册](docs/AUTHENTICATION_RUNBOOK.md)。扩展正式登录需登记精确 client/callback；原开发令牌仅用于显式 loopback 回归。
+
 安装依赖后，一条命令启动 API 与 Web：
 
 ```bash

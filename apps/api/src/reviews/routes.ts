@@ -61,12 +61,16 @@ export function registerReviewRoutes(
   dependencies: ReviewRoutesDependencies,
 ): void {
   app.post('/api/reviews', async (request, reply) => {
-    dependencies.authServices?.authService.requirePermission(request, 'review:write');
+    const actor = dependencies.authServices.authService.requirePermission(request, 'review:write');
+    dependencies.authServices.authService.requireTenantScope(request);
     const body = createReviewBodySchema.parse(request.body);
     if (body.tenantId !== undefined) {
       dependencies.authServices?.authService.requireTenantAccess(request, body.tenantId);
     }
-    const auditResult = await dependencies.auditRunStore.findById(body.auditRunId, body.tenantId);
+    const auditResult = await dependencies.auditRunStore.findById(
+      body.auditRunId,
+      body.tenantId ?? actor.tenantId,
+    );
     if (auditResult === undefined) {
       return reply.code(404).send({
         requestId: request.id,
@@ -77,6 +81,10 @@ export function registerReviewRoutes(
         },
       });
     }
+    dependencies.authServices.authService.requireTenantAccess(
+      request,
+      auditResult.context.tenantId,
+    );
     const ticket = await dependencies.reviewStore.createFromAuditResult(auditResult);
     if (ticket === undefined) {
       return reply.code(422).send({
@@ -92,10 +100,16 @@ export function registerReviewRoutes(
   });
 
   app.get('/api/reviews', async (request, reply) => {
-    const context = dependencies.authServices?.authService.requirePermission(request, 'review:read');
+    const context = dependencies.authServices?.authService.requirePermission(
+      request,
+      'review:read',
+    );
     dependencies.authServices?.authService.requireTenantScope(request);
     const query = reviewListQuerySchema.parse(request.query);
-    const tenantId = context?.role === 'SUPER_ADMIN' ? query.tenantId : (context?.tenantId ?? query.tenantId);
+    const tenantId =
+      context?.role === 'SUPER_ADMIN' && context.tenantBound !== true
+        ? query.tenantId
+        : (context?.tenantId ?? query.tenantId);
     if (tenantId !== undefined) {
       dependencies.authServices?.authService.requireTenantAccess(request, tenantId);
     }
@@ -237,12 +251,18 @@ export function registerReviewRoutes(
       metadata: {
         labelSchemaVersion: 'review-label-v1',
         unifiedLabel: {
-          finalDecision: dispute?.finalDecision ?? agreedLabel?.finalDecision ?? ticket.feedback?.finalDecision,
+          finalDecision:
+            dispute?.finalDecision ?? agreedLabel?.finalDecision ?? ticket.feedback?.finalDecision,
           expectedDecision: unifiedExpectedDecision,
           categories: unifiedCategories,
           severity: unifiedSeverity,
           feedbackType: agreedLabel?.feedbackType ?? ticket.feedback?.feedbackType,
-          source: dispute?.status === 'resolved' ? 'senior_resolution' : agreedLabel === undefined ? 'single_review_feedback' : 'reviewer_decision',
+          source:
+            dispute?.status === 'resolved'
+              ? 'senior_resolution'
+              : agreedLabel === undefined
+                ? 'single_review_feedback'
+                : 'reviewer_decision',
         },
         reviewerDecisionIds: reviewerLabels.map((label) => label.id),
         disputeId: dispute?.id,
@@ -258,12 +278,24 @@ export function registerReviewRoutes(
   });
 
   app.post('/api/reviews/:id/create-rule-suggestion', async (request, reply) => {
-    dependencies.authServices?.authService.requirePermission(request, 'review:write');
+    const actor = dependencies.authServices.authService.requirePermission(request, 'review:write');
     const params = reviewParamsSchema.parse(request.params);
     const body = createRuleSuggestionBodySchema.parse(request.body);
+    const ticket = await dependencies.reviewStore.findById(params.id);
+    if (!ticket)
+      return reply
+        .code(404)
+        .send({
+          error: {
+            code: 'REVIEW_NOT_FOUND',
+            message: 'Review ticket was not found.',
+            retryable: false,
+          },
+        });
+    dependencies.authServices.authService.requireTenantAccess(request, ticket.tenantId);
     const suggestion = await dependencies.reviewStore.createRuleSuggestion({
       reviewTicketId: params.id,
-      createdBy: body.createdBy,
+      createdBy: actor.userId,
       ...(body.feedbackType === undefined ? {} : { feedbackType: body.feedbackType }),
       ...(body.category === undefined ? {} : { category: body.category }),
       ...(body.ruleId === undefined ? {} : { ruleId: body.ruleId }),
@@ -287,10 +319,16 @@ export function registerReviewRoutes(
   });
 
   app.get('/api/rule-suggestions', async (request, reply) => {
-    const context = dependencies.authServices?.authService.requirePermission(request, 'review:read');
+    const context = dependencies.authServices?.authService.requirePermission(
+      request,
+      'review:read',
+    );
     dependencies.authServices?.authService.requireTenantScope(request);
     const query = ruleSuggestionListQuerySchema.parse(request.query);
-    const tenantId = context?.role === 'SUPER_ADMIN' ? query.tenantId : (context?.tenantId ?? query.tenantId);
+    const tenantId =
+      context?.role === 'SUPER_ADMIN' && context.tenantBound !== true
+        ? query.tenantId
+        : (context?.tenantId ?? query.tenantId);
     const items = await dependencies.reviewStore.listRuleSuggestions({
       status: query.status,
       ...(tenantId === undefined ? {} : { tenantId }),
@@ -299,11 +337,27 @@ export function registerReviewRoutes(
   });
 
   app.post('/api/rule-suggestions/:id/resolve', async (request, reply) => {
-    dependencies.authServices?.authService.requirePermission(request, 'review:write');
+    const actor = dependencies.authServices.authService.requirePermission(request, 'review:write');
     const params = ruleSuggestionParamsSchema.parse(request.params);
     const body = resolveRuleSuggestionBodySchema.parse(request.body);
+    const scoped = await dependencies.reviewStore.listRuleSuggestions({
+      status: 'all',
+      ...(actor.tenantId === undefined ? {} : { tenantId: actor.tenantId }),
+    });
+    const before = scoped.find((item) => item.id === params.id);
+    if (!before)
+      return reply
+        .code(404)
+        .send({
+          error: {
+            code: 'RULE_SUGGESTION_NOT_FOUND',
+            message: 'Rule improvement suggestion was not found.',
+            retryable: false,
+          },
+        });
+    dependencies.authServices.authService.requireTenantAccess(request, before.tenantId);
     const suggestion = await dependencies.reviewStore.resolveRuleSuggestion(params.id, {
-      resolvedBy: body.resolvedBy,
+      resolvedBy: actor.userId,
       ...(body.resolutionComment === undefined
         ? {}
         : { resolutionComment: redactSensitiveText(body.resolutionComment) }),

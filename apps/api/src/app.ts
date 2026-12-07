@@ -1,10 +1,22 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import { PostgresAuditRunRepository, PostgresEvalRepository, PostgresLLMPersistenceRepository, PostgresLearningFeedbackRepository } from '@job-compliance/database';
+import {
+  PostgresAuditRunRepository,
+  PostgresEvalRepository,
+  PostgresLLMPersistenceRepository,
+  PostgresLearningFeedbackRepository,
+} from '@job-compliance/database';
 import type { HealthResponse } from '@job-compliance/shared';
 import { ZodError } from 'zod';
 import { DatabaseAuditRunStore } from './audit/database-store.js';
-import { createDefaultAuditJob, registerAuditRoutes, type AuditJobHandler } from './audit/routes.js';
-import { createTenantSemanticRuntimeResolver, type TenantSemanticRuntimeResolver } from './audit/semantic-runtime.js';
+import {
+  createDefaultAuditJob,
+  registerAuditRoutes,
+  type AuditJobHandler,
+} from './audit/routes.js';
+import {
+  createTenantSemanticRuntimeResolver,
+  type TenantSemanticRuntimeResolver,
+} from './audit/semantic-runtime.js';
 import { InMemoryAuditRunStore, type AuditRunStore } from './audit/store.js';
 import { registerAppealRoutes } from './appeals/routes.js';
 import { InMemoryAppealStore } from './appeals/store.js';
@@ -36,9 +48,18 @@ import { registerKnowledgeUpdateRoutes } from './knowledge-update/routes.js';
 import { LawKbUpdateService } from './knowledge-update/service.js';
 import { registerOnboardingRoutes } from './onboarding/routes.js';
 import { OnboardingService } from './onboarding/service.js';
-import { registerOperationalLogging, safeErrorLogDetails, type ReadinessCheck, sendMetrics } from './operations.js';
+import {
+  registerOperationalLogging,
+  safeErrorLogDetails,
+  type ReadinessCheck,
+  sendMetrics,
+} from './operations.js';
 import { registerPerformanceRoutes } from './performance/routes.js';
-import { createPerformanceServices, RateLimitError, type PerformanceServices } from './performance/service.js';
+import {
+  createPerformanceServices,
+  RateLimitError,
+  type PerformanceServices,
+} from './performance/service.js';
 import { registerPilotRoutes } from './pilot/routes.js';
 import { PilotRoiService } from './pilot/service.js';
 import { registerProductRoutes } from './product/routes.js';
@@ -62,8 +83,19 @@ import { registerUatRoutes } from './uat/routes.js';
 import { UatAcceptanceService } from './uat/service.js';
 import { SecretEncryptionService } from '@job-compliance/core';
 import { registerSettingsRoutes } from './settings/routes.js';
-import { LLMSettingsService, PostgresLLMSettingsService, type SettingsServicePort } from './settings/service.js';
+import {
+  LLMSettingsService,
+  PostgresLLMSettingsService,
+  type SettingsServicePort,
+} from './settings/service.js';
 import { TenantLLMProviderResolver } from './settings/provider-resolver.js';
+import { PostgresAuthRepository } from '@job-compliance/database';
+import { AuthSessionError, AuthSessionService } from './auth/session-service.js';
+import {
+  AuthHttpError,
+  registerSessionAuthentication,
+  type AuthHttpConfiguration,
+} from './auth/http-auth.js';
 
 const serviceName = 'job-compliance-api';
 
@@ -79,6 +111,9 @@ function healthPayload(checks?: HealthResponse['checks']): HealthResponse {
 
 /** Optional dependencies used to isolate API tests and future persistence adapters. */
 export interface BuildAppOptions {
+  /** Explicit session adapter for isolated authentication tests. Production uses PostgreSQL. */
+  authSessionService?: AuthSessionService;
+  authConfiguration?: AuthHttpConfiguration;
   /** Tenant-scoped semantic dependencies; resolved only after deterministic rules. */
   resolveSemanticRuntime?: TenantSemanticRuntimeResolver;
   /** Process-local or persistent audit run store. */
@@ -183,29 +218,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     logger: process.env.NODE_ENV === 'test' ? false : { level: process.env.LOG_LEVEL ?? 'info' },
     disableRequestLogging: true,
   });
-  app.addHook('onRequest', async (request, reply) => {
-    const origin = typeof request.headers.origin === 'string' ? request.headers.origin : undefined;
-    const enabled = (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test') && process.env.DEV_EXTENSION_AUTH_ENABLED === 'true';
-    const allowed = (process.env.DEV_EXTENSION_ORIGINS ?? '')
-      .split(',')
-      .map((value) => value.trim())
-      .filter((value) => /^chrome-extension:\/\/[a-p]{32}$/u.test(value));
-    if (!origin) return;
-    if (!enabled || !allowed.includes(origin)) return reply.code(403).send({ error: { code: 'ORIGIN_FORBIDDEN', message: 'Origin is not allowed.', retryable: false } });
-    if (request.method === 'OPTIONS') {
-      const requestedMethod = request.headers['access-control-request-method'];
-      const requestedHeaders = typeof request.headers['access-control-request-headers'] === 'string'
-        ? request.headers['access-control-request-headers'].split(',').map((value) => value.trim().toLowerCase()).filter(Boolean)
-        : [];
-      const allowedMethods = ['GET', 'POST'];
-      const allowedHeaders = ['authorization', 'content-type', 'x-tenant-id'];
-      if (typeof requestedMethod !== 'string' || !allowedMethods.includes(requestedMethod.toUpperCase()) || requestedHeaders.some((header) => !allowedHeaders.includes(header))) {
-        return reply.code(403).send({ error: { code: 'CORS_REQUEST_FORBIDDEN', message: 'CORS request is not allowed.', retryable: false } });
-      }
-    }
-    reply.header('Access-Control-Allow-Origin', origin).header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-tenant-id').header('Vary', 'Origin');
-    if (request.method === 'OPTIONS') return reply.code(204).send();
-  });
+
   let auditRunStore: AuditRunStore;
   let reviewStore: HumanReviewStore;
   let evalStore: EvalStore;
@@ -234,16 +247,31 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const betaProgramService = options.betaProgramService ?? new BetaProgramService();
   const trainingService = options.trainingService ?? new TrainingService();
   const onboardingService = options.onboardingService ?? new OnboardingService();
-  const incidentResponseService =
-    options.incidentResponseService ?? new IncidentResponseService();
+  const incidentResponseService = options.incidentResponseService ?? new IncidentResponseService();
   const uatAcceptanceService =
     options.uatAcceptanceService ?? new UatAcceptanceService(betaProgramService);
   const trialRequestService = options.trialRequestService ?? new TrialRequestService();
   const labelingService = options.labelingService ?? new LabelingService();
-  const learningFeedbackService = options.learningFeedbackService ?? (process.env.DATABASE_URL?.trim()
-    ? new LearningFeedbackService(new PostgresLearningFeedbackRepository({ connectionString: process.env.DATABASE_URL }))
-    : new LearningFeedbackService(undefined));
-  const authServices = options.authServices ?? createAuthServices();
+  const learningFeedbackService =
+    options.learningFeedbackService ??
+    (process.env.DATABASE_URL?.trim()
+      ? new LearningFeedbackService(
+          new PostgresLearningFeedbackRepository({ connectionString: process.env.DATABASE_URL }),
+        )
+      : new LearningFeedbackService(undefined));
+  const authServices =
+    options.authServices ??
+    createAuthServices(
+      options.authConfiguration?.allowTestIdentity !== false && process.env.NODE_ENV === 'test',
+    );
+  const authRepository =
+    options.authSessionService === undefined && process.env.DATABASE_URL?.trim()
+      ? new PostgresAuthRepository(process.env.DATABASE_URL)
+      : undefined;
+  const authSessionService =
+    options.authSessionService ??
+    (authRepository === undefined ? undefined : new AuthSessionService(authRepository));
+  if (authRepository !== undefined) app.addHook('onClose', async () => authRepository.close());
   const launchSecurityService =
     options.launchSecurityService ?? new LaunchSecurityComplianceService();
   const appealStore = options.appealStore ?? new InMemoryAppealStore();
@@ -276,29 +304,82 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     reviewStore,
     evalStore,
   });
-  const persistenceRepository = process.env.DATABASE_URL?.trim() ? new PostgresLLMPersistenceRepository(process.env.DATABASE_URL) : undefined;
+  const persistenceRepository = process.env.DATABASE_URL?.trim()
+    ? new PostgresLLMPersistenceRepository(process.env.DATABASE_URL)
+    : undefined;
   const observabilityRepository = options.observabilityRepository ?? persistenceRepository;
-  const llmSettingsService = options.llmSettingsService ?? (() => {
-    if (process.env.DATABASE_URL?.trim()) {
-      if (!process.env.LLM_SECRET_ENCRYPTION_KEY) throw new Error('LLM_SECRET_ENCRYPTION_KEY is required when DATABASE_URL is configured.');
-      return new PostgresLLMSettingsService(persistenceRepository!, SecretEncryptionService.fromEnv());
-    }
-    return new LLMSettingsService(process.env.LLM_SECRET_ENCRYPTION_KEY ? SecretEncryptionService.fromEnv() : undefined);
-  })();
-  const semanticProviderResolver = persistenceRepository === undefined || options.resolveSemanticRuntime !== undefined || !process.env.LLM_SECRET_ENCRYPTION_KEY
-    ? undefined
-    : new TenantLLMProviderResolver(persistenceRepository, SecretEncryptionService.fromEnv());
-  const resolveSemanticRuntime = options.resolveSemanticRuntime ?? createTenantSemanticRuntimeResolver(llmSettingsService, semanticProviderResolver);
-  const auditJob = options.auditJob ?? createDefaultAuditJob(async (tenantId) => {
-    if (incidentResponseService.activeSwitchMap().disable_llm) {
-      return { policy: { fastLLMEnabled: false } };
-    }
-    return resolveSemanticRuntime(tenantId);
-  });
+  const llmSettingsService =
+    options.llmSettingsService ??
+    (() => {
+      if (process.env.DATABASE_URL?.trim()) {
+        if (!process.env.LLM_SECRET_ENCRYPTION_KEY)
+          throw new Error('LLM_SECRET_ENCRYPTION_KEY is required when DATABASE_URL is configured.');
+        return new PostgresLLMSettingsService(
+          persistenceRepository!,
+          SecretEncryptionService.fromEnv(),
+        );
+      }
+      return new LLMSettingsService(
+        process.env.LLM_SECRET_ENCRYPTION_KEY ? SecretEncryptionService.fromEnv() : undefined,
+      );
+    })();
+  const semanticProviderResolver =
+    persistenceRepository === undefined ||
+    options.resolveSemanticRuntime !== undefined ||
+    !process.env.LLM_SECRET_ENCRYPTION_KEY
+      ? undefined
+      : new TenantLLMProviderResolver(persistenceRepository, SecretEncryptionService.fromEnv());
+  const resolveSemanticRuntime =
+    options.resolveSemanticRuntime ??
+    createTenantSemanticRuntimeResolver(llmSettingsService, semanticProviderResolver);
+  const auditJob =
+    options.auditJob ??
+    createDefaultAuditJob(async (tenantId) => {
+      if (incidentResponseService.activeSwitchMap().disable_llm) {
+        return { policy: { fastLLMEnabled: false } };
+      }
+      return resolveSemanticRuntime(tenantId);
+    });
+
+  registerSessionAuthentication(
+    app,
+    authServices,
+    authSessionService,
+    productService,
+    options.authConfiguration,
+  );
 
   registerOperationalLogging(app);
 
   app.setErrorHandler((error, request, reply) => {
+    if (error instanceof AuthHttpError || error instanceof AuthSessionError) {
+      const statusCode =
+        error instanceof AuthHttpError
+          ? error.statusCode
+          : error.code === 'RATE_LIMITED'
+            ? 429
+            : error.code === 'ACCESS_DENIED'
+              ? 403
+              : 401;
+      return reply
+        .code(statusCode)
+        .header('Cache-Control', 'no-store')
+        .send({
+          requestId: request.id,
+          error: {
+            code:
+              error instanceof AuthHttpError
+                ? error.code
+                : statusCode === 429
+                  ? 'AUTH_RATE_LIMITED'
+                  : statusCode === 403
+                    ? 'FORBIDDEN'
+                    : 'AUTHENTICATION_REQUIRED',
+            message: 'Authentication or authorization could not be completed.',
+            retryable: false,
+          },
+        });
+    }
     if (error instanceof ZodError) {
       return reply.code(400).send({
         requestId: request.id,
@@ -339,8 +420,25 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }
 
     if (error instanceof LearningFeedbackError) {
-      const statusCode = error.code === 'LEARNING_FEEDBACK_NOT_FOUND' ? 404 : error.code === 'LEARNING_FEEDBACK_WITHDRAW_FORBIDDEN' ? 403 : error.code === 'GLOBAL_LEARNING_CONSENT_UNAVAILABLE' || error.code === 'PREVIEW_DIGEST_MISMATCH' || error.code === 'LEARNING_FEEDBACK_STATE_INVALID' || error.code === 'LEARNING_FEEDBACK_STATE_CONFLICT' ? 409 : error.code === 'LEARNING_FEEDBACK_UNAVAILABLE' ? 503 : 422;
-      return reply.code(statusCode).send({ requestId: request.id, error: { code: error.code, message: error.message, retryable: false } });
+      const statusCode =
+        error.code === 'LEARNING_FEEDBACK_NOT_FOUND'
+          ? 404
+          : error.code === 'LEARNING_FEEDBACK_WITHDRAW_FORBIDDEN'
+            ? 403
+            : error.code === 'GLOBAL_LEARNING_CONSENT_UNAVAILABLE' ||
+                error.code === 'PREVIEW_DIGEST_MISMATCH' ||
+                error.code === 'LEARNING_FEEDBACK_STATE_INVALID' ||
+                error.code === 'LEARNING_FEEDBACK_STATE_CONFLICT'
+              ? 409
+              : error.code === 'LEARNING_FEEDBACK_UNAVAILABLE'
+                ? 503
+                : 422;
+      return reply
+        .code(statusCode)
+        .send({
+          requestId: request.id,
+          error: { code: error.code, message: error.message, retryable: false },
+        });
     }
 
     if (error instanceof ProductApiError) {
@@ -427,6 +525,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
   registerWebCaptureRoutes(app, {
     auth: extensionAuthService,
+    authServices,
     store: webCaptureStore,
     auditStore: auditRunStore,
     reviewStore,
@@ -454,7 +553,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     authServices,
   });
 
-  registerBetaTrialRoutes(app, { betaTrialService });
+  registerBetaTrialRoutes(app, { betaTrialService, authServices });
 
   registerBetaProgramRoutes(app, {
     service: betaProgramService,
@@ -476,7 +575,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     labelingService,
   });
 
-  registerLearningFeedbackRoutes(app, { reviewStore, service: learningFeedbackService, authServices });
+  registerLearningFeedbackRoutes(app, {
+    reviewStore,
+    service: learningFeedbackService,
+    authServices,
+  });
 
   registerEvalRoutes(app, {
     evalStore,

@@ -1,5 +1,6 @@
 import type { HumanReviewStore } from '../reviews/store.js';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { AuthorizationError, type AuthServices } from '../auth/service.js';
 import { z } from 'zod';
 import type { AuditJobHandler } from '../audit/routes.js';
 import type { AuditRunStore } from '../audit/store.js';
@@ -22,17 +23,28 @@ const bearer = (value: unknown) =>
   typeof value === 'string' && value.startsWith('Bearer ') ? value.slice(7) : undefined;
 const context = (
   service: ExtensionAuthService,
-  authorization: unknown,
+  request: FastifyRequest,
   scope: Parameters<ExtensionAuthService['authenticate']>[1],
+  authServices: AuthServices,
 ) => {
-  const token = bearer(authorization);
+  const token = bearer(request.headers.authorization);
   if (!token) throw new ExtensionAuthError('EXTENSION_NOT_AUTHENTICATED');
+  if (token.startsWith('jca_ext_')) {
+    const actor = authServices.authService.requirePermission(
+      request,
+      scope.endsWith(':read') ? 'audit:read' : 'audit:write',
+    );
+    if (!actor.scopes?.includes(scope))
+      throw new AuthorizationError('FORBIDDEN', 'Required extension scope is missing.');
+    return { context: actor };
+  }
   return service.authenticate(token, scope);
 };
 export function registerWebCaptureRoutes(
   app: FastifyInstance,
   dependencies: {
     auth: ExtensionAuthService;
+    authServices: AuthServices;
     store: InMemoryWebCaptureStore;
     auditStore: AuditRunStore;
     reviewStore: HumanReviewStore;
@@ -40,7 +52,12 @@ export function registerWebCaptureRoutes(
   },
 ): void {
   app.post('/api/web-captures', async (request, reply) => {
-    const token = context(dependencies.auth, request.headers.authorization, 'web_capture:create');
+    const token = context(
+      dependencies.auth,
+      request,
+      'web_capture:create',
+      dependencies.authServices,
+    );
     const body = captureSchema.parse(request.body);
     const capture = dependencies.store.create(
       { ...body, captureId: '', capturedAt: new Date().toISOString() },
@@ -49,7 +66,12 @@ export function registerWebCaptureRoutes(
     return reply.code(201).send(capture);
   });
   app.get('/api/web-captures/:id', async (request, reply) => {
-    const token = context(dependencies.auth, request.headers.authorization, 'web_capture:read');
+    const token = context(
+      dependencies.auth,
+      request,
+      'web_capture:read',
+      dependencies.authServices,
+    );
     const id = z.object({ id: z.string() }).parse(request.params).id;
     const capture = dependencies.store.get(id, token.context.tenantId ?? 'default');
     return capture
@@ -57,7 +79,7 @@ export function registerWebCaptureRoutes(
       : reply.code(404).send({ error: { code: 'CAPTURE_NOT_FOUND' } });
   });
   app.post('/api/web-captures/:id/audit', async (request, reply) => {
-    const token = context(dependencies.auth, request.headers.authorization, 'audit:create');
+    const token = context(dependencies.auth, request, 'audit:create', dependencies.authServices);
     const id = z.object({ id: z.string() }).parse(request.params).id;
     const tenantId = token.context.tenantId ?? 'default';
     const capture = dependencies.store.get(id, tenantId);

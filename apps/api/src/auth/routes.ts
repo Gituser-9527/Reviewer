@@ -9,10 +9,6 @@ const auditLogQuerySchema = z
   .strict();
 
 export function registerAuthRoutes(app: FastifyInstance, services: AuthServices): void {
-  app.get('/api/auth/me', async (request, reply) => {
-    return reply.send(services.authService.currentUserPayload(request));
-  });
-
   app.get('/api/audit-operation-logs', async (request, reply) => {
     const context = services.authService.requirePermission(request, 'audit_log:read');
     services.authService.requireTenantScope(request);
@@ -21,7 +17,7 @@ export function registerAuthRoutes(app: FastifyInstance, services: AuthServices)
       services.authService.requireTenantAccess(request, query.tenantId);
     }
     const items = services.auditLogService.list({
-      ...(context.role === 'SUPER_ADMIN'
+      ...(context.role === 'SUPER_ADMIN' && context.tenantBound !== true
         ? query.tenantId === undefined
           ? {}
           : { tenantId: query.tenantId }

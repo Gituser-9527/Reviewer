@@ -29,6 +29,10 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
   for (const header of hopByHopHeaders) {
     headers.delete(header);
   }
+  // Only the API session establishes identity. These are not proxy assertions.
+  for (const header of ['x-user-id', 'x-user-role', 'x-authenticated-user', 'x-authenticated-role']) {
+    headers.delete(header);
+  }
 
   const body =
     request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer();
@@ -42,6 +46,10 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
   for (const header of hopByHopHeaders) {
     responseHeaders.delete(header);
   }
+  responseHeaders.set('cache-control', 'no-store');
+  const cookies = upstream.headers.getSetCookie();
+  responseHeaders.delete('set-cookie');
+  for (const cookie of cookies) responseHeaders.append('set-cookie', cookie);
   return new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,

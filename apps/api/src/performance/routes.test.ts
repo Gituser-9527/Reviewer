@@ -71,9 +71,17 @@ async function waitForBatch(
   tenantId: string,
 ): Promise<Record<string, unknown>> {
   for (let index = 0; index < 30; index += 1) {
-    const response = await app.inject({ method: 'GET', url: `/api/audit/batch/${batchId}`, headers: tenantAuditOperator(tenantId) });
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/audit/batch/${batchId}`,
+      headers: tenantAuditOperator(tenantId),
+    });
     const batch = response.json<Record<string, unknown>>();
-    if (batch.status === 'completed' || batch.status === 'partial_failed' || batch.status === 'failed') {
+    if (
+      batch.status === 'completed' ||
+      batch.status === 'partial_failed' ||
+      batch.status === 'failed'
+    ) {
       return batch;
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -83,12 +91,15 @@ async function waitForBatch(
 
 describe('performance, cost and async queue routes', () => {
   it('accepts batch audit asynchronously and exposes progress, items, cost and limits', async () => {
-    const app = buildApp({ auditJob: async (input, request, runtime) => fakeResult(input, request, runtime) });
+    const app = buildApp({
+      auditJob: async (input, request, runtime) => fakeResult(input, request, runtime),
+    });
     apps.push(app);
 
     await app.inject({
       method: 'POST',
       url: '/api/product/tenants',
+      headers: superAdminIdentity(),
       payload: {
         tenantId: 'tenant_perf',
         tenantName: 'Performance Tenant',

@@ -1,5 +1,8 @@
 'use client';
 
+import { authenticatedFetch } from '../auth/client';
+
+
 import { useEffect, useState, type FormEvent } from 'react';
 
 type BetaMode = 'shadow' | 'assist' | 'limited_enforce';
@@ -79,7 +82,7 @@ const modeLabels: Record<BetaMode, string> = {
 };
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await authenticatedFetch(url, init);
   if (!response.ok) throw new Error(`请求失败（HTTP ${response.status}）`);
   return (await response.json()) as T;
 }

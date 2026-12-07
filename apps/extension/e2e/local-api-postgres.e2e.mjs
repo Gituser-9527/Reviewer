@@ -202,6 +202,7 @@ try {
   await popup.goto(`${extensionOrigin}/popup.html`);
   await popup.waitForSelector('#extract');
   await popup.locator('summary').click();
+  await popup.locator('#devEnabled').check();
   await popup.locator('#apiBaseUrl').fill(apiBaseUrl);
   await popup.locator('#tenantId').fill(tenantId);
   await popup.locator('#accessToken').fill(token);
@@ -214,7 +215,7 @@ try {
   assert.equal(await popup.locator('[data-field="description"]').inputValue().then((value) => value.includes('服装费')), true);
   await popup.locator('[data-field="companyName"]').fill('人工修正后的脱敏示例公司');
 
-  const postResponsePromise = popup.waitForResponse((response) => response.url() === `${apiBaseUrl}/api/audit/job` && response.request().method() === 'POST');
+  const postResponsePromise = context.waitForEvent('response', (response) => response.url() === `${apiBaseUrl}/api/audit/job` && response.request().method() === 'POST');
   await popup.locator('#submit').click();
   const postResponse = await postResponsePromise;
   assert.equal(postResponse.status(), 201);
@@ -336,7 +337,7 @@ try {
   const countBeforeDenied = await pool.query('SELECT COUNT(*)::int AS count FROM audit_runs WHERE tenant_id IN ($1,$2)', [tenantId, otherTenantId]);
   await restored.locator('summary').click();
   await restored.locator('#tenantId').fill(otherTenantId);
-  const deniedResponsePromise = restored.waitForResponse((response) => response.url() === `${apiBaseUrl}/api/audit/job` && response.request().method() === 'POST');
+  const deniedResponsePromise = context.waitForEvent('response', (response) => response.url() === `${apiBaseUrl}/api/audit/job` && response.request().method() === 'POST');
   await restored.locator('#submit').click();
   const deniedResponse = await deniedResponsePromise;
   assert.equal(deniedResponse.status(), 403);
@@ -356,6 +357,7 @@ try {
   const racePopup = await context.newPage();
   await racePopup.goto(`${extensionOrigin}/popup.html`);
   await racePopup.locator('summary').click();
+  await racePopup.locator('#devEnabled').check();
   await racePopup.locator('#apiBaseUrl').fill(apiBaseUrl);
   await racePopup.locator('#tenantId').fill(tenantId);
   await racePopup.locator('#accessToken').fill(token);
@@ -366,8 +368,8 @@ try {
   const generationA = await racePopup.evaluate(async () => (await chrome.storage.local.get('jobComplianceCaptureState')).jobComplianceCaptureState.binding.generation);
   const beforeRace = await pool.query('SELECT COUNT(*)::int AS count FROM audit_runs WHERE tenant_id=$1', [tenantId]);
   let delayedResponseError;
-  const delayedResponse = racePopup
-    .waitForResponse((response) => response.url() === `${apiBaseUrl}/api/audit/job` && response.request().method() === 'POST')
+  const delayedResponse = context
+    .waitForEvent('response', (response) => response.url() === `${apiBaseUrl}/api/audit/job` && response.request().method() === 'POST')
     .catch((error) => {
       delayedResponseError = error;
       return undefined;

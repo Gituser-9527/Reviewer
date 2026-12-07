@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AuditResult } from '@job-compliance/shared';
 import { buildApp } from '../app.js';
-import { auditOperatorIdentity, complianceManagerIdentity, reviewerIdentity } from '../test-helpers/auth.js';
+import {
+  auditOperatorIdentity,
+  superAdminIdentity,
+  reviewerIdentity,
+} from '../test-helpers/auth.js';
 import { BetaTrialService } from './service.js';
 
 const apps = [] as ReturnType<typeof buildApp>[];
@@ -99,7 +103,7 @@ describe('beta trial routes', () => {
     const shadowModeResponse = await app.inject({
       method: 'PATCH',
       url: '/api/beta-trial/tenant-modes/tenant_shadow',
-      headers: complianceManagerIdentity('tenant_shadow'),
+      headers: superAdminIdentity(),
       payload: {
         mode: 'shadow_mode',
         enabled: true,
@@ -115,7 +119,7 @@ describe('beta trial routes', () => {
     const enforceModeResponse = await app.inject({
       method: 'PATCH',
       url: '/api/beta-trial/tenant-modes/tenant_enforce',
-      headers: complianceManagerIdentity('tenant_enforce'),
+      headers: superAdminIdentity(),
       payload: {
         mode: 'enforce_mode',
         enabled: true,
@@ -137,11 +141,25 @@ describe('beta trial routes', () => {
       payload: auditRequest('tenant_enforce'),
     });
 
-    const runsResponse = await app.inject({ method: 'GET', url: '/api/beta-trial/runs', headers: reviewerIdentity('tenant_shadow') });
+    const runsResponse = await app.inject({
+      method: 'GET',
+      url: '/api/beta-trial/runs',
+      headers: reviewerIdentity('tenant_shadow'),
+    });
     expect(runsResponse.statusCode).toBe(200);
-    const runs = runsResponse.json<{ items: Array<{ id: string; tenantId: string; businessImpactApplied: boolean }> }>().items;
+    const runs = runsResponse.json<{
+      items: Array<{ id: string; tenantId: string; businessImpactApplied: boolean }>;
+    }>().items;
     const shadowRun = runs.find((run) => run.tenantId === 'tenant_shadow');
-    const enforceRun = runs.find((run) => run.tenantId === 'tenant_enforce');
+    expect(runs.every((run) => run.tenantId === 'tenant_shadow')).toBe(true);
+    const enforceResponse = await app.inject({
+      method: 'GET',
+      url: '/api/beta-trial/runs',
+      headers: reviewerIdentity('tenant_enforce'),
+    });
+    const enforceRun = enforceResponse.json<{
+      items: Array<{ id: string; tenantId: string; businessImpactApplied: boolean }>;
+    }>().items[0];
     expect(shadowRun).toMatchObject({ businessImpactApplied: false });
     expect(enforceRun).toMatchObject({ businessImpactApplied: true });
 
@@ -177,7 +195,11 @@ describe('beta trial routes', () => {
     });
     expect(reportResponse.json<{ mismatchSamples: unknown[] }>().mismatchSamples).toHaveLength(1);
 
-    const mismatchResponse = await app.inject({ method: 'GET', url: '/api/beta-trial/runs?mismatchOnly=true', headers: reviewerIdentity('tenant_shadow') });
+    const mismatchResponse = await app.inject({
+      method: 'GET',
+      url: '/api/beta-trial/runs?mismatchOnly=true',
+      headers: reviewerIdentity('tenant_shadow'),
+    });
     expect(mismatchResponse.statusCode).toBe(200);
     expect(mismatchResponse.json<{ items: unknown[] }>().items).toHaveLength(1);
   });

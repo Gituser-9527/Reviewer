@@ -1,6 +1,6 @@
 # 已知限制
 
-- 仅支持人工 ASSIST 流程，无正式扩展登录；开发认证需要技术协助。
+- 仅支持人工 ASSIST 流程。已实现管理员开通账号及正式扩展 PKCE；实际环境仍需完成数据库迁移、HTTPS、账号与精确客户端白名单配置和验收，不能将开发 adapter 视为生产认证。
 - 单一活动状态不支持多个标签页审核结果同时恢复。
 - 没有站点专属 Adapter，不同网站的提取质量不同。
 - Semantic Classifier 和 Reflection 可能显示为 `UNAVAILABLE`；没有生产 Mock 回退。

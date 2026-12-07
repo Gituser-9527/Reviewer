@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AuditResult } from '@job-compliance/shared';
 import { buildApp } from '../app.js';
-import { auditOperatorIdentity } from '../test-helpers/auth.js';
+import { auditOperatorIdentity, reviewerIdentity } from '../test-helpers/auth.js';
 
 const apps = [] as ReturnType<typeof buildApp>[];
 
@@ -95,7 +95,7 @@ describe('pilot ROI API routes', () => {
     const humanResultResponse = await app.inject({
       method: 'POST',
       url: `/api/beta-trial/runs/${betaRun?.id}/human-result`,
-      headers: auditOperatorIdentity('tenant_pilot_001'),
+      headers: reviewerIdentity('tenant_pilot_001'),
       payload: {
         reviewerId: 'pilot_reviewer_001',
         finalDecision: 'APPROVE',
@@ -165,7 +165,10 @@ describe('pilot ROI API routes', () => {
       payload: { stage: 'evaluation', blockers: ['需要补充样本量'] },
     });
     expect(updateProjectResponse.statusCode).toBe(200);
-    expect(updateProjectResponse.json()).toMatchObject({ stage: 'evaluation', blockers: ['需要补充样本量'] });
+    expect(updateProjectResponse.json()).toMatchObject({
+      stage: 'evaluation',
+      blockers: ['需要补充样本量'],
+    });
 
     const reportResponse = await app.inject({
       method: 'POST',

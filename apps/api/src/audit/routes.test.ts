@@ -371,7 +371,7 @@ describe('audit API routes', () => {
     expect(resolveSuggestionResponse.json()).toMatchObject({
       id: suggestion.id,
       status: 'resolved',
-      resolvedBy: 'mock_rule_admin',
+      resolvedBy: 'test_compliance_manager',
     });
 
     const pendingAfterDecision = await app.inject({

@@ -194,7 +194,7 @@ async function run() {
     if (createTenant.status !== 201) throw new Error('Could not create the local Smoke tenant.');
     pool = new pg.Pool({ connectionString: databaseUrl });
     cleanup.add('database connection pool', () => pool.end());
-    await worker.evaluate(async (config) => { await chrome.storage.session.set({ jobComplianceDevConfig: config }); }, { apiBaseUrl, tenantId, accessToken: token });
+    await worker.evaluate(async (config) => { await chrome.storage.session.set({ jobComplianceDevConfig: config }); }, { apiBaseUrl, tenantId, accessToken: token, devEnabled: true });
     gates.extension = 'PASS';
 
     const page = await context.newPage();

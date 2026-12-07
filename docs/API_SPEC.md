@@ -1601,6 +1601,27 @@ Prompt 模板发布前执行自动质量检查。
 - 规则版本与 API 版本独立
 - 响应中的依据文本是审核时快照，不应通过后续更新静默改变
 
+### 正式认证与凭据生命周期（ADR 0003）
+
+管理员开通账号，不提供匿名注册。正式会话与测试角色头分离；租户和角色来自服务端当前成员关系。
+
+| 路由 | 输入/语义 |
+| --- | --- |
+| `POST /api/auth/login` | `{loginName,password,tenantId?}`，精确 Web Origin，成功设置 HttpOnly 会话 Cookie |
+| `GET /api/auth/me` | 返回 `{userId,displayName,tenantId,role,permissions,expiresAt,csrfToken?}`；不返回认证令牌 |
+| `GET /api/auth/tenants` | 当前用户的 `{items:[{tenantId,role}]}` |
+| `POST /api/auth/switch-tenant` | `{tenantId}`，Web 会话+CSRF，验证成员关系并轮换 Cookie |
+| `POST /api/auth/logout` | Web 会话+CSRF，撤销当前会话并清除 Cookie |
+| `POST /api/auth/logout-all` | Web 会话+CSRF，撤销当前用户所有 Web/扩展会话 |
+| `POST /api/auth/extension/authorize` | Web 会话+CSRF，`{clientId,redirectUri,codeChallenge,codeChallengeMethod:"S256",scopes}`；返回 `{authorizationCode,expiresAt}` |
+| `POST /api/auth/extension/token` | `{clientId,redirectUri,codeVerifier,authorizationCode}`，原子单次交换 |
+| `POST /api/auth/extension/refresh` | `{clientId,refreshToken}`，事务轮换，旧 refresh 重放撤销同一授权族 |
+| `POST /api/auth/extension/revoke` | 扩展 access Bearer，撤销当前授权族 |
+
+扩展 token/refresh 响应为 `{accessToken,refreshToken,expiresAt,refreshExpiresAt,context:{userId,displayName,tenantId,role}}`，只交由 Background 在 session storage 保管。Web 登录、切换与 `/me` 使用平铺身份响应；所有响应 `Cache-Control: no-store`。Web 写请求传 `x-csrf-token`，与会话及可信 Origin 双重校验。
+
+失败返回规范化认证错误；未知账号与错误密码同形，认证失效不回退到请求头角色。平台级未分区运营接口暂限平台管理员，租户业务仍逐资源校验。部署配置与过期/撤销语义见 [ADR 0003](./adr/0003-server-authentication-and-extension-pkce.md)。
+
 ### 27.1 语义审核关键修复的兼容边界
 
 本次修复遵循 [ADR 0002](./adr/0002-semantic-risk-review-boundary.md)。新语义决策使用 `PASS/BLOCK/REVIEW`，现有未版本化 `/api/audit/job` 和持久化结果暂保留旧响应枚举映射：`BLOCK → REJECT`、`REVIEW → MANUAL_REVIEW`；既有 warning 枚举本次不删除。不得据此在新领域逻辑中新增近义决策。历史记录不回写，完整枚举迁移另行制定兼容方案。

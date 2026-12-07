@@ -32,9 +32,17 @@ async function waitForBatch(
   batchId: string,
 ): Promise<Record<string, unknown>> {
   for (let index = 0; index < 50; index += 1) {
-    const response = await app.inject({ method: 'GET', url: `/api/audit/batch/${batchId}`, headers: superAdminIdentity() });
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/audit/batch/${batchId}`,
+      headers: superAdminIdentity(),
+    });
     const batch = response.json<Record<string, unknown>>();
-    if (batch.status === 'completed' || batch.status === 'partial_failed' || batch.status === 'failed') {
+    if (
+      batch.status === 'completed' ||
+      batch.status === 'partial_failed' ||
+      batch.status === 'failed'
+    ) {
       return batch;
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -57,6 +65,7 @@ describe('productization SaaS/API routes', () => {
     const tenantResponse = await app.inject({
       method: 'POST',
       url: '/api/product/tenants',
+      headers: superAdminIdentity(),
       payload: {
         tenantId: 'tenant_saas',
         tenantName: 'SaaS Test Tenant',
@@ -193,7 +202,9 @@ describe('productization SaaS/API routes', () => {
       headers: superAdminIdentity(),
     });
     expect(deliveriesResponse.statusCode).toBe(200);
-    expect(deliveriesResponse.json<{ items: Array<{ event: string; status: string }> }>().items).toEqual(
+    expect(
+      deliveriesResponse.json<{ items: Array<{ event: string; status: string }> }>().items,
+    ).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ event: 'audit.completed', status: 'success' }),
         expect.objectContaining({ event: 'batch.completed', status: 'success' }),
@@ -252,6 +263,7 @@ describe('productization SaaS/API routes', () => {
     await app.inject({
       method: 'POST',
       url: '/api/product/tenants',
+      headers: superAdminIdentity(),
       payload: {
         tenantId: 'tenant_key_owner',
         tenantName: 'Key Owner',

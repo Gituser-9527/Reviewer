@@ -68,3 +68,12 @@ jobs:
 
       - name: Eval
         run: npm run eval
+
+      - name: Install Chromium for formal authentication flows
+        run: npx playwright install --with-deps chromium
+
+      - name: Web session authentication E2E
+        run: node apps/web/e2e/session-flow.e2e.mjs
+
+      - name: Extension PKCE authentication E2E
+        run: xvfb-run -a node apps/extension/e2e/auth-session.e2e.mjs

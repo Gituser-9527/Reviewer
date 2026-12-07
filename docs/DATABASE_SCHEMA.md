@@ -1,5 +1,22 @@
 # 数据库设计
 
+## 正式认证补充（迁移 0025，ADR 0003）
+
+复用 `users` 和 `tenant_members`，每次认证读取启用用户及当前成员角色，不从客户端 Cookie、请求头或令牌快照恢复权限。
+
+| 表 | 主要内容与约束 |
+| --- | --- |
+| `auth_credentials` | 用户 FK、唯一 `login_hash`、scrypt verifier、单调 `auth_version`；不存明文登录名或密码 |
+| `auth_sessions` | 用户/租户复合 FK、WEB/EXTENSION 类型、唯一 access 哈希、到期、撤销、版本；EXTENSION 才有 client/scopes/refresh 哈希与绝对到期 |
+| `auth_extension_codes` | 一次性 code 哈希、client/精确 redirect/S256 challenge、scope、5 分钟到期、消费时间；复合 FK 绑定签发 Web 会话、用户、租户、版本 |
+| `auth_used_refresh_tokens` | 已轮换 refresh 哈希与授权族 FK，支持重放检测并提交族撤销 |
+| `auth_login_attempts` | login 哈希、原子计数、窗口起点，用于跨实例限速；不存提交的明文账号或密码 |
+| `auth_events` | 账号/会话/授权码/轮换/撤销的追加事件，USER/MAINTENANCE、用户/租户/会话引用与时间；metadata 固定为空对象，不收凭据或任意请求 payload |
+
+重置密码、禁用和全部撤销在事务中使旧凭据失效；版本校验拒绝与撤销并发后才插入的旧版本会话。授权码原子消费，refresh 原子轮换；重放撤销不能随对外错误回滚。Web 8 小时绝对到期，扩展 access 15 分钟、refresh 24 小时绝对到期，access 不得超过 refresh 到期。业务审核历史不迁移或覆盖。
+
+账号开通和生产配置见 [AUTHENTICATION_RUNBOOK.md](./AUTHENTICATION_RUNBOOK.md)。已有演示用户没有认证 verifier，不自动授予可登录身份。
+
 ## 1. 设计原则
 
 - PostgreSQL 为业务事实来源，启用 `pgvector` 预留知识检索

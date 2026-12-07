@@ -94,6 +94,7 @@
     "flowLabel": "Audit flow",
     "flow": { "input": "Job input", "audit": "Rule audit", "evidence": "Evidence check", "action": "Human action" },
     "tasks": {
+      "AUDIT_OPERATOR": [{"title": "Submit a job audit", "description": "Review a job posting with traceable risk findings.", "action": "Open audit desk", "href": "/"}, {"title": "Understand audit boundaries", "description": "Learn assisted review, data handling, and feedback.", "action": "Open help center", "href": "/help-center"}],
       "REVIEWER": [
         { "title": "Complete one job audit", "description": "Enter a posting, then inspect matched source text, explanations and evidence.", "action": "Go to audit", "href": "/" },
         { "title": "Handle manual reviews", "description": "Submit consistent decisions and feedback without contaminating evaluation data.", "action": "Open review queue", "href": "/reviews" },
@@ -161,6 +162,7 @@
     "requiredPermissions": "Required permissions",
     "currentPermissions": "Current role permissions",
     "roles": {
+      "AUDIT_OPERATOR": "Audit operator",
       "SUPER_ADMIN": "Super admin",
       "TENANT_ADMIN": "Tenant admin",
       "COMPLIANCE_MANAGER": "Compliance manager",

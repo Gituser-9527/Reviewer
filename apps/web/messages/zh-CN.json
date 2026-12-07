@@ -94,6 +94,7 @@
     "flowLabel": "审核流程",
     "flow": { "input": "岗位输入", "audit": "规则审核", "evidence": "依据核验", "action": "人工处置" },
     "tasks": {
+      "AUDIT_OPERATOR": [{"title": "提交岗位审核", "description": "提交岗位原文，查看风险提示和可定位的依据。", "action": "打开审核台", "href": "/"}, {"title": "了解审核边界", "description": "了解人工辅助审核、数据保护和问题反馈方式。", "action": "打开帮助中心", "href": "/help-center"}],
       "REVIEWER": [
         { "title": "完成一条岗位审核", "description": "从审核台输入岗位，查看命中片段、风险解释和依据。", "action": "前往审核台", "href": "/" },
         { "title": "处理人工复核", "description": "提交统一口径的结论与反馈，避免污染评估数据。", "action": "打开复核队列", "href": "/reviews" },
@@ -161,6 +162,7 @@
     "requiredPermissions": "页面所需权限",
     "currentPermissions": "当前角色权限",
     "roles": {
+      "AUDIT_OPERATOR": "审核操作员",
       "SUPER_ADMIN": "超级管理员",
       "TENANT_ADMIN": "租户管理员",
       "COMPLIANCE_MANAGER": "合规经理",

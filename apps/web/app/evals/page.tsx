@@ -1,5 +1,8 @@
 'use client';
 
+import { authenticatedFetch } from '../auth/client';
+
+
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 
 interface EvalDatasetRecord {
@@ -48,7 +51,7 @@ function percent(value: number): string {
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  const response = await authenticatedFetch(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
