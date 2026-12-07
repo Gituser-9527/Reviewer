@@ -96,7 +96,7 @@ export function normalizeAuditText(text: string): string {
     .trim();
 }
 
-function composeRawText(input: JobPostingInput): string {
+export function composeRawText(input: JobPostingInput): string {
   const sections = [input.title, input.description];
   if (input.responsibilities?.length) {
     sections.push(`岗位职责:\n${input.responsibilities.join('\n')}`);

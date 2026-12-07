@@ -24,6 +24,17 @@ export class RiskAggregator {
       return severityRank[finding.severity] > severityRank[highest] ? finding.severity : highest;
     }, 'NONE');
 
+    // Semantic checks request human review without establishing a model-only block.
+    const semanticReviewRequired = findings.some(
+      (finding) =>
+        finding.checkerId === 'fast-semantic-risk' &&
+        finding.decision === 'MANUAL_REVIEW' &&
+        typeof finding.metadata?.manualReviewReason === 'string',
+    );
+    if (semanticReviewRequired && riskLevel !== 'CRITICAL') {
+      return { decision: 'MANUAL_REVIEW', riskLevel };
+    }
+
     switch (riskLevel) {
       case 'CRITICAL':
         return { decision: 'REJECT', riskLevel };

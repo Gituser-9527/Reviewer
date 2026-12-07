@@ -3,7 +3,8 @@ import { PostgresAuditRunRepository, PostgresEvalRepository, PostgresLLMPersiste
 import type { HealthResponse } from '@job-compliance/shared';
 import { ZodError } from 'zod';
 import { DatabaseAuditRunStore } from './audit/database-store.js';
-import { defaultAuditJob, registerAuditRoutes, type AuditJobHandler } from './audit/routes.js';
+import { createDefaultAuditJob, registerAuditRoutes, type AuditJobHandler } from './audit/routes.js';
+import { createTenantSemanticRuntimeResolver, type TenantSemanticRuntimeResolver } from './audit/semantic-runtime.js';
 import { InMemoryAuditRunStore, type AuditRunStore } from './audit/store.js';
 import { registerAppealRoutes } from './appeals/routes.js';
 import { InMemoryAppealStore } from './appeals/store.js';
@@ -62,6 +63,7 @@ import { UatAcceptanceService } from './uat/service.js';
 import { SecretEncryptionService } from '@job-compliance/core';
 import { registerSettingsRoutes } from './settings/routes.js';
 import { LLMSettingsService, PostgresLLMSettingsService, type SettingsServicePort } from './settings/service.js';
+import { TenantLLMProviderResolver } from './settings/provider-resolver.js';
 
 const serviceName = 'job-compliance-api';
 
@@ -77,6 +79,8 @@ function healthPayload(checks?: HealthResponse['checks']): HealthResponse {
 
 /** Optional dependencies used to isolate API tests and future persistence adapters. */
 export interface BuildAppOptions {
+  /** Tenant-scoped semantic dependencies; resolved only after deterministic rules. */
+  resolveSemanticRuntime?: TenantSemanticRuntimeResolver;
   /** Process-local or persistent audit run store. */
   auditRunStore?: AuditRunStore;
   /** Optional core audit handler override. */
@@ -281,6 +285,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }
     return new LLMSettingsService(process.env.LLM_SECRET_ENCRYPTION_KEY ? SecretEncryptionService.fromEnv() : undefined);
   })();
+  const semanticProviderResolver = persistenceRepository === undefined || options.resolveSemanticRuntime !== undefined || !process.env.LLM_SECRET_ENCRYPTION_KEY
+    ? undefined
+    : new TenantLLMProviderResolver(persistenceRepository, SecretEncryptionService.fromEnv());
+  const resolveSemanticRuntime = options.resolveSemanticRuntime ?? createTenantSemanticRuntimeResolver(llmSettingsService, semanticProviderResolver);
+  const auditJob = options.auditJob ?? createDefaultAuditJob(async (tenantId) => {
+    if (incidentResponseService.activeSwitchMap().disable_llm) {
+      return { policy: { fastLLMEnabled: false } };
+    }
+    return resolveSemanticRuntime(tenantId);
+  });
 
   registerOperationalLogging(app);
 
@@ -409,13 +423,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     performanceServices,
     incidentResponseService,
     ...(observabilityRepository === undefined ? {} : { observabilityRepository }),
-    ...(options.auditJob === undefined ? {} : { auditJob: options.auditJob }),
+    auditJob,
   });
   registerWebCaptureRoutes(app, {
     auth: extensionAuthService,
     store: webCaptureStore,
     auditStore: auditRunStore,
-    auditJob: options.auditJob ?? defaultAuditJob,
+    reviewStore,
+    auditJob,
   });
 
   registerReviewRoutes(app, {
@@ -483,7 +498,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     runtimeServices,
     betaTrialService,
     authServices,
-    ...(options.auditJob === undefined ? {} : { auditJob: options.auditJob }),
+    auditJob,
   });
 
   registerPerformanceRoutes(app, {
@@ -494,7 +509,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     betaTrialService,
     authServices,
     productService,
-    ...(options.auditJob === undefined ? {} : { auditJob: options.auditJob }),
+    auditJob,
   });
 
   registerIntegrationRoutes(app, {
@@ -505,7 +520,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     reviewStore,
     runtimeServices,
     betaTrialService,
-    ...(options.auditJob === undefined ? {} : { auditJob: options.auditJob }),
+    auditJob,
   });
 
   registerKnowledgeUpdateRoutes(app, {
