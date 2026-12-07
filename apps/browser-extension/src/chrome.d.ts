@@ -1,6 +1,9 @@
-declare namespace chrome {
+import type { ExtensionMessage } from './messaging/protocol.js';
+
+declare global {
+namespace chrome {
   namespace runtime {
-    const onMessage: { addListener(listener: (message: any, sender: unknown, sendResponse: (response: unknown) => void) => boolean | void): void };
+    const onMessage: { addListener(listener: (message: ExtensionMessage, sender: unknown, sendResponse: (response: unknown) => void) => boolean | void): void };
     function sendMessage(message: unknown): Promise<unknown>;
     function getURL(path: string): string;
   }
@@ -13,4 +16,6 @@ declare namespace chrome {
     function executeScript(options: { target: { tabId: number }; files: string[] }): Promise<unknown>;
     function insertCSS(options: { target: { tabId: number }; files: string[] }): Promise<unknown>;
   }
+}
+
 }

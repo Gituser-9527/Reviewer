@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import { PostgresAuditRunRepository, PostgresEvalRepository } from '@job-compliance/database';
+import { PostgresAuditRunRepository, PostgresEvalRepository, PostgresLLMPersistenceRepository, PostgresLearningFeedbackRepository } from '@job-compliance/database';
 import type { HealthResponse } from '@job-compliance/shared';
 import { ZodError } from 'zod';
 import { DatabaseAuditRunStore } from './audit/database-store.js';
@@ -26,14 +26,16 @@ import { IncidentResponseService } from './incidents/service.js';
 import { registerIntegrationRoutes } from './integrations/routes.js';
 import { IntegrationApiError, IntegrationService } from './integrations/service.js';
 import { registerLabelingRoutes } from './labeling/routes.js';
+import { registerLearningFeedbackRoutes } from './learning-feedback/routes.js';
+import { LearningFeedbackError, LearningFeedbackService } from './learning-feedback/service.js';
 import { LabelingService } from './labeling/service.js';
 import { registerLaunchSecurityRoutes } from './launch-check/routes.js';
 import { LaunchSecurityComplianceService } from './launch-check/service.js';
 import { registerKnowledgeUpdateRoutes } from './knowledge-update/routes.js';
 import { LawKbUpdateService } from './knowledge-update/service.js';
-import { registerOperationalLogging, type ReadinessCheck, sendMetrics } from './operations.js';
 import { registerOnboardingRoutes } from './onboarding/routes.js';
 import { OnboardingService } from './onboarding/service.js';
+import { registerOperationalLogging, safeErrorLogDetails, type ReadinessCheck, sendMetrics } from './operations.js';
 import { registerPerformanceRoutes } from './performance/routes.js';
 import { createPerformanceServices, RateLimitError, type PerformanceServices } from './performance/service.js';
 import { registerPilotRoutes } from './pilot/routes.js';
@@ -57,6 +59,9 @@ import { registerTrialRequestRoutes } from './trial-requests/routes.js';
 import { TrialRequestService } from './trial-requests/service.js';
 import { registerUatRoutes } from './uat/routes.js';
 import { UatAcceptanceService } from './uat/service.js';
+import { SecretEncryptionService } from '@job-compliance/core';
+import { registerSettingsRoutes } from './settings/routes.js';
+import { LLMSettingsService, PostgresLLMSettingsService, type SettingsServicePort } from './settings/service.js';
 
 const serviceName = 'job-compliance-api';
 
@@ -90,6 +95,8 @@ export interface BuildAppOptions {
   betaTrialService?: BetaTrialService;
   /** Optional labeling service used by tests or future persistence adapters. */
   labelingService?: LabelingService;
+  /** Optional explicit learning feedback service. In production it requires PostgreSQL. */
+  learningFeedbackService?: LearningFeedbackService;
   /** Optional auth, RBAC and audit logging services. */
   authServices?: AuthServices;
   /** Optional launch security compliance service used by tests or future persistence adapters. */
@@ -122,6 +129,13 @@ export interface BuildAppOptions {
   uatAcceptanceService?: UatAcceptanceService;
   /** Optional public trial request service used by tests or future persistence adapters. */
   trialRequestService?: TrialRequestService;
+  /** Tenant BYOK configuration service. */
+  llmSettingsService?: SettingsServicePort;
+  /** Optional persisted enrichment reader used by API integration tests. */
+  observabilityRepository?: Pick<
+    PostgresLLMPersistenceRepository,
+    'saveTrace' | 'findTrace' | 'listUsage' | 'enqueue' | 'listEnrichment'
+  >;
 }
 
 interface DefaultStores {
@@ -165,6 +179,29 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     logger: process.env.NODE_ENV === 'test' ? false : { level: process.env.LOG_LEVEL ?? 'info' },
     disableRequestLogging: true,
   });
+  app.addHook('onRequest', async (request, reply) => {
+    const origin = typeof request.headers.origin === 'string' ? request.headers.origin : undefined;
+    const enabled = (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test') && process.env.DEV_EXTENSION_AUTH_ENABLED === 'true';
+    const allowed = (process.env.DEV_EXTENSION_ORIGINS ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter((value) => /^chrome-extension:\/\/[a-p]{32}$/u.test(value));
+    if (!origin) return;
+    if (!enabled || !allowed.includes(origin)) return reply.code(403).send({ error: { code: 'ORIGIN_FORBIDDEN', message: 'Origin is not allowed.', retryable: false } });
+    if (request.method === 'OPTIONS') {
+      const requestedMethod = request.headers['access-control-request-method'];
+      const requestedHeaders = typeof request.headers['access-control-request-headers'] === 'string'
+        ? request.headers['access-control-request-headers'].split(',').map((value) => value.trim().toLowerCase()).filter(Boolean)
+        : [];
+      const allowedMethods = ['GET', 'POST'];
+      const allowedHeaders = ['authorization', 'content-type', 'x-tenant-id'];
+      if (typeof requestedMethod !== 'string' || !allowedMethods.includes(requestedMethod.toUpperCase()) || requestedHeaders.some((header) => !allowedHeaders.includes(header))) {
+        return reply.code(403).send({ error: { code: 'CORS_REQUEST_FORBIDDEN', message: 'CORS request is not allowed.', retryable: false } });
+      }
+    }
+    reply.header('Access-Control-Allow-Origin', origin).header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-tenant-id').header('Vary', 'Origin');
+    if (request.method === 'OPTIONS') return reply.code(204).send();
+  });
   let auditRunStore: AuditRunStore;
   let reviewStore: HumanReviewStore;
   let evalStore: EvalStore;
@@ -199,6 +236,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.uatAcceptanceService ?? new UatAcceptanceService(betaProgramService);
   const trialRequestService = options.trialRequestService ?? new TrialRequestService();
   const labelingService = options.labelingService ?? new LabelingService();
+  const learningFeedbackService = options.learningFeedbackService ?? (process.env.DATABASE_URL?.trim()
+    ? new LearningFeedbackService(new PostgresLearningFeedbackRepository({ connectionString: process.env.DATABASE_URL }))
+    : new LearningFeedbackService(undefined));
   const authServices = options.authServices ?? createAuthServices();
   const launchSecurityService =
     options.launchSecurityService ?? new LaunchSecurityComplianceService();
@@ -232,6 +272,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     reviewStore,
     evalStore,
   });
+  const persistenceRepository = process.env.DATABASE_URL?.trim() ? new PostgresLLMPersistenceRepository(process.env.DATABASE_URL) : undefined;
+  const observabilityRepository = options.observabilityRepository ?? persistenceRepository;
+  const llmSettingsService = options.llmSettingsService ?? (() => {
+    if (process.env.DATABASE_URL?.trim()) {
+      if (!process.env.LLM_SECRET_ENCRYPTION_KEY) throw new Error('LLM_SECRET_ENCRYPTION_KEY is required when DATABASE_URL is configured.');
+      return new PostgresLLMSettingsService(persistenceRepository!, SecretEncryptionService.fromEnv());
+    }
+    return new LLMSettingsService(process.env.LLM_SECRET_ENCRYPTION_KEY ? SecretEncryptionService.fromEnv() : undefined);
+  })();
 
   registerOperationalLogging(app);
 
@@ -265,7 +314,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }
 
     if (error instanceof AuthorizationError) {
-      return reply.code(403).send({
+      return reply.code(error.code === 'AUTHENTICATION_REQUIRED' ? 401 : 403).send({
         requestId: request.id,
         error: {
           code: error.code,
@@ -273,6 +322,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           retryable: false,
         },
       });
+    }
+
+    if (error instanceof LearningFeedbackError) {
+      const statusCode = error.code === 'LEARNING_FEEDBACK_NOT_FOUND' ? 404 : error.code === 'LEARNING_FEEDBACK_WITHDRAW_FORBIDDEN' ? 403 : error.code === 'GLOBAL_LEARNING_CONSENT_UNAVAILABLE' || error.code === 'PREVIEW_DIGEST_MISMATCH' || error.code === 'LEARNING_FEEDBACK_STATE_INVALID' || error.code === 'LEARNING_FEEDBACK_STATE_CONFLICT' ? 409 : error.code === 'LEARNING_FEEDBACK_UNAVAILABLE' ? 503 : 422;
+      return reply.code(statusCode).send({ requestId: request.id, error: { code: error.code, message: error.message, retryable: false } });
     }
 
     if (error instanceof ProductApiError) {
@@ -308,7 +362,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       });
     }
 
-    request.log.error({ err: error }, 'Unhandled request error');
+    request.log.error({ error: safeErrorLogDetails(error) }, 'Unhandled request error');
     return reply.code(500).send({
       requestId: request.id,
       error: {
@@ -343,6 +397,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     service: demoService,
     authServices,
   });
+  registerSettingsRoutes(app, llmSettingsService, authServices);
 
   registerAuditRoutes(app, {
     store: auditRunStore,
@@ -353,6 +408,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     productService,
     performanceServices,
     incidentResponseService,
+    ...(observabilityRepository === undefined ? {} : { observabilityRepository }),
     ...(options.auditJob === undefined ? {} : { auditJob: options.auditJob }),
   });
   registerWebCaptureRoutes(app, {
@@ -404,6 +460,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     reviewStore,
     labelingService,
   });
+
+  registerLearningFeedbackRoutes(app, { reviewStore, service: learningFeedbackService, authServices });
 
   registerEvalRoutes(app, {
     evalStore,
@@ -487,6 +545,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     await auditRunStore.close?.();
     await reviewStore.close?.();
     await evalStore.close?.();
+    await learningFeedbackService.close?.();
   });
 
   return app;

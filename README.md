@@ -118,6 +118,8 @@ npm run check         # lint + test + build + i18n 检查
 
 ## 当前边界
 
+受控内部浏览器扩展试用的安装、操作、安全边界和反馈入口见 [docs/internal-alpha/README.md](./docs/internal-alpha/README.md)。它不是公开生产发布说明。
+
 已经具备：
 
 - npm workspace monorepo

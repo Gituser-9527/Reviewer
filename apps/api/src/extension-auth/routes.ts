@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'; import { z } from 'zod';
-import type { AuthServices } from '../auth/service.js'; import { ExtensionAuthError, ExtensionAuthService, extensionScopes, type ExtensionScope } from './service.js';
+import type { AuthServices } from '../auth/service.js'; import { ExtensionAuthError, type ExtensionAuthService, extensionScopes } from './service.js';
 const authorizeSchema = z.object({ extensionClientId: z.string().min(1).max(200), scopes: z.array(z.enum(extensionScopes)).min(1) });
 const tokenSchema = z.object({ extensionClientId: z.string().min(1), authorizationCode: z.string().min(20) });
 const bearer = (value: unknown) => typeof value === 'string' && value.startsWith('Bearer ') ? value.slice(7) : undefined;
