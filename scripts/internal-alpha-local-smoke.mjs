@@ -190,7 +190,7 @@ async function run() {
     await waitForReady(apiBaseUrl, apiProcess);
     gates.api = 'PASS';
 
-    const createTenant = await fetch(`${apiBaseUrl}/api/product/tenants`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId, tenantName: 'Local Smoke Tenant', planId: 'free_trial', brandConfig: {} }) });
+    const createTenant = await fetch(`${apiBaseUrl}/api/product/tenants`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-user-role': 'SUPER_ADMIN', 'x-user-id': 'local-smoke-bootstrap' }, body: JSON.stringify({ tenantId, tenantName: 'Local Smoke Tenant', planId: 'free_trial', brandConfig: {} }) });
     if (createTenant.status !== 201) throw new Error('Could not create the local Smoke tenant.');
     pool = new pg.Pool({ connectionString: databaseUrl });
     cleanup.add('database connection pool', () => pool.end());

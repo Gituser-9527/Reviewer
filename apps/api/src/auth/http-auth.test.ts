@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createPkceChallenge, hashPassword, hashSensitiveValue } from '@job-compliance/core';
 import { InMemoryAuthRepository } from '@job-compliance/database';
 import { buildApp } from '../app.js';
@@ -20,9 +20,10 @@ beforeAll(async () => {
 });
 afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
+  vi.unstubAllEnvs();
 });
 
-async function setup() {
+async function setup(secureCookies = true) {
   let instant = new Date('2026-12-07T00:00:00Z');
   const repository = new InMemoryAuthRepository();
   await repository.provision({
@@ -66,7 +67,7 @@ async function setup() {
     authConfiguration: {
       webOrigin,
       extensionClients: { [clientId]: redirectUri },
-      secureCookies: true,
+      secureCookies,
       allowTestIdentity: false,
     },
   });
@@ -101,6 +102,23 @@ async function setup() {
 }
 
 describe('formal session HTTP boundary', () => {
+  it('always enables Secure cookies in production and fails readiness when authentication is unconfigured', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const { login } = await setup(false);
+    const authenticated = await login();
+    expect(
+      String(authenticated.response.headers['set-cookie'])
+        .split(';')
+        .some((value) => value.trim() === 'Secure'),
+    ).toBe(true);
+    const unconfigured = buildApp({
+      authConfiguration: { webOrigin: 'http://localhost:3000', allowTestIdentity: false },
+    });
+    apps.push(unconfigured);
+    const readiness = await unconfigured.inject({ method: 'GET', url: '/health/ready' });
+    expect(readiness.statusCode).toBe(503);
+    expect(readiness.json()).toMatchObject({ checks: { authentication: 'degraded' } });
+  });
   it('uses a secure HttpOnly cookie and returns only the current server identity', async () => {
     const { app, login } = await setup();
     const { response, cookie } = await login();

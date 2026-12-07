@@ -106,7 +106,7 @@ export function registerSessionAuthentication(
   sessions: AuthSessionService | undefined,
   product: ProductService,
   configuration: AuthHttpConfiguration = {},
-): void {
+): { configured: boolean } {
   const allowTestIdentity =
     process.env.NODE_ENV === 'test' && configuration.allowTestIdentity !== false;
   const webOrigin = origin(
@@ -114,7 +114,7 @@ export function registerSessionAuthentication(
       process.env.AUTH_WEB_ORIGIN ??
       (process.env.NODE_ENV === 'production' ? undefined : 'http://localhost:3000'),
   );
-  const secure = configuration.secureCookies ?? process.env.NODE_ENV === 'production';
+  const secure = process.env.NODE_ENV === 'production' || configuration.secureCookies === true;
   let clients: Record<string, string> = {};
   try {
     clients = z
@@ -442,4 +442,10 @@ export function registerSessionAuthentication(
     await service().revoke(token);
     return reply.code(204).send();
   });
+  return {
+    configured:
+      sessions !== undefined &&
+      webOrigin !== undefined &&
+      (process.env.NODE_ENV !== 'production' || webOrigin.startsWith('https://')),
+  };
 }

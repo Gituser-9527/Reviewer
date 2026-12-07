@@ -182,7 +182,9 @@ try {
 
   const createdTenant = await fetch(`${apiBaseUrl}/api/product/tenants`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    // This synthetic maintenance identity is accepted only by the explicit NODE_ENV=test API.
+    // The browser itself remains the tenant-bound development AUDIT_OPERATOR below.
+    headers: { 'content-type': 'application/json', 'x-user-role': 'SUPER_ADMIN', 'x-user-id': 'extension-e2e-maintenance' },
     body: JSON.stringify({ tenantId, tenantName: 'Extension PostgreSQL E2E Tenant', planId: 'free_trial', brandConfig: {} }),
   });
   assert.equal(createdTenant.status, 201);

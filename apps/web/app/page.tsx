@@ -205,6 +205,7 @@ function AuditInputForm({
       <label className="audit-workbench-description">
         <span>{t.input.description}</span>
         <textarea
+          aria-label={t.input.description}
           required
           maxLength={50_000}
           rows={16}

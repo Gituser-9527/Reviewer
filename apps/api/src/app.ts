@@ -341,13 +341,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       return resolveSemanticRuntime(tenantId);
     });
 
-  registerSessionAuthentication(
+  const authentication = registerSessionAuthentication(
     app,
     authServices,
     authSessionService,
     productService,
     options.authConfiguration,
   );
+  if (process.env.NODE_ENV === 'production')
+    readinessChecks.push({ name: 'authentication', check: async () => authentication.configured });
 
   registerOperationalLogging(app);
 
@@ -433,12 +435,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
               : error.code === 'LEARNING_FEEDBACK_UNAVAILABLE'
                 ? 503
                 : 422;
-      return reply
-        .code(statusCode)
-        .send({
-          requestId: request.id,
-          error: { code: error.code, message: error.message, retryable: false },
-        });
+      return reply.code(statusCode).send({
+        requestId: request.id,
+        error: { code: error.code, message: error.message, retryable: false },
+      });
     }
 
     if (error instanceof ProductApiError) {
