@@ -16,13 +16,16 @@
 - Node.js `>= 20.9`
 - npm `>= 10`
 
-本项目已在 Node.js `24.11.1`、npm `11.6.2` 下验证。
+可复现安装基线为 Node.js `22.23.5`、npm `10.9.9`，与 CI 一致；`packageManager` 固定锁文件维护使用的 npm 版本。避免使用已有 `node_modules` 的检查结果替代干净安装验证。
 
 ## 安装
 
 ```bash
-npm install
+npm install --global npm@10.9.9
+npm ci
 ```
+
+变更依赖时使用上述 npm 版本更新锁文件，并在无 `node_modules` 的干净检出目录运行 `npm ci` 验证。npm 10 与 npm 11 的可选 peer 依赖布局存在差异，不能只依赖 `npm install --package-lock-only` 在已有依赖目录中的成功结果。
 
 ## 本地启动
 

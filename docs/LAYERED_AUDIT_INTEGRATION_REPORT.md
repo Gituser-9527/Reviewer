@@ -2,6 +2,6 @@
 
 `LayeredAuditEngine` 是 `auditJobPosting` 的包装阶段，不建立平行审核流程。
 
-流程：输入质量 → 既有规则/RAG → 规则短路或 Fast LLM → 聚合/反思 → 异步增强标记。确定性 `REJECT`/`MANUAL_REVIEW` 不等待模型；模型不可用且规则无命中时按策略转人工复核。`routingTrace` 记录阶段状态、原因、模型和降级原因。
+流程：输入质量 → 既有规则/RAG → 规则短路或租户 Fast LLM → 风险项聚合/反思 → 异步增强标记。确定性 `REJECT`/`MANUAL_REVIEW` 不等待模型；其他岗位在模型不可用、禁用或输出无效时进入人工复核，包括已有低/中风险提示的岗位。`routingTrace` 记录阶段状态、原因、模型和降级原因。
 
-当前默认环境没有租户 verified provider，因此不会产生外部模型调用或费用。
+语义识别出的疑点只能建议人工复核，不能独立决定拦截；模型输出的引用不作为权威依据。未配置已验证租户模型时不产生外部模型调用；配置后非确定性审核会访问该供应商。行为、兼容边界与验收见 [ADR 0002](./adr/0002-semantic-risk-review-boundary.md)。
