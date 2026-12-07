@@ -211,7 +211,10 @@ export class ProductService {
     return tenant === undefined ? undefined : structuredClone(tenant);
   }
 
-  updateBrand(tenantId: string, brandConfig: Record<string, unknown>): TenantBillingProfileRecord | undefined {
+  updateBrand(
+    tenantId: string,
+    brandConfig: Record<string, unknown>,
+  ): TenantBillingProfileRecord | undefined {
     const tenant = this.tenants.get(tenantId);
     if (tenant === undefined) return undefined;
     const updated: TenantBillingProfileRecord = {
@@ -262,6 +265,11 @@ export class ProductService {
     };
     this.apiKeys.set(id, structuredClone(updated));
     return structuredClone(publicApiKey(updated));
+  }
+
+  findApiKey(id: string): Omit<ApiKeyRecord, 'keyHash'> | undefined {
+    const record = this.apiKeys.get(id);
+    return record === undefined ? undefined : structuredClone(publicApiKey(record));
   }
 
   authenticateApiKey(apiKey: string): ApiKeyAuthContext {
@@ -360,9 +368,14 @@ export class ProductService {
       .map((webhook) => structuredClone(webhook));
   }
 
-  async notifyWebhooks(tenantId: string, event: 'audit.completed' | 'batch.completed', payload: unknown): Promise<WebhookDeliveryRecord[]> {
+  async notifyWebhooks(
+    tenantId: string,
+    event: 'audit.completed' | 'batch.completed',
+    payload: unknown,
+  ): Promise<WebhookDeliveryRecord[]> {
     const hooks = [...this.webhooks.values()].filter(
-      (hook) => hook.tenantId === tenantId && hook.status === 'active' && hook.events.includes(event),
+      (hook) =>
+        hook.tenantId === tenantId && hook.status === 'active' && hook.events.includes(event),
     );
     const deliveries: WebhookDeliveryRecord[] = [];
     for (const hook of hooks) {
@@ -398,7 +411,10 @@ export class ProductService {
     return structuredClone(record);
   }
 
-  completeBatch(id: string, input: { resultIds: string[]; errors: Record<string, unknown>[] }): BatchAuditJobRecord | undefined {
+  completeBatch(
+    id: string,
+    input: { resultIds: string[]; errors: Record<string, unknown>[] },
+  ): BatchAuditJobRecord | undefined {
     const record = this.batches.get(id);
     if (record === undefined) return undefined;
     const updated: BatchAuditJobRecord = {
@@ -425,7 +441,9 @@ export class ProductService {
     const authorization = headers.authorization;
     if (typeof authorization === 'string' && authorization.startsWith('Bearer ')) {
       const token = authorization.slice('Bearer '.length).trim();
-      return token.startsWith('jca_') ? token : undefined;
+      return token.startsWith('jca_') && !/^jca_(?:web|ext|ref|code)_/u.test(token)
+        ? token
+        : undefined;
     }
     return undefined;
   }

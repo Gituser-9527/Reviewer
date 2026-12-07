@@ -1,5 +1,7 @@
 'use client';
 
+import { authenticatedFetch } from '../auth/client';
+
 import { useEffect, useState } from 'react';
 import type {
   ApiErrorResponse,
@@ -18,8 +20,6 @@ import {
   type SensitiveActionConfig,
 } from '../components/sensitive-action-dialog';
 import { useLanguage } from '../i18n/language-provider';
-
-const reviewerId = 'mock_reviewer_web';
 
 const reviewDecisions: HumanReviewDecision[] = ['APPROVE', 'REJECT', 'REQUEST_REVISION'];
 const feedbackTypes: HumanReviewFeedbackType[] = [
@@ -98,6 +98,8 @@ function uniqueEvidence(ticket: HumanReviewTicket): Evidence[] {
 export default function HumanReviewsPage() {
   const auth = useAuth();
   const tenantId = auth.tenantId;
+  const reviewerId = auth.userId;
+  const canManageGlobal = auth.can('global:manage');
   const { formatPercent, messages } = useLanguage();
   const t = messages.workspacePages.reviewQueue;
   const enums = messages.enums;
@@ -106,7 +108,7 @@ export default function HumanReviewsPage() {
   const [selected, setSelected] = useState<HumanReviewTicket | null>(null);
   const [comment, setComment] = useState('');
   const [feedbackType, setFeedbackType] = useState<HumanReviewFeedbackType>('VALID_RESULT');
-  const [labelReviewerId, setLabelReviewerId] = useState('reviewer_a');
+  const labelReviewerId = auth.userId;
   const [labelFinalDecision, setLabelFinalDecision] =
     useState<HumanReviewDecision>('REQUEST_REVISION');
   const [labelSeverity, setLabelSeverity] = useState<LabelSeverity>('HIGH');
@@ -115,7 +117,7 @@ export default function HumanReviewsPage() {
   const [agreementStats, setAgreementStats] = useState<ReviewerAgreementStats[]>([]);
   const [disputedCases, setDisputedCases] = useState<DisputedCase[]>([]);
   const [trainingStatus, setTrainingStatus] = useState<TrainingStatus | null>(null);
-  const [addToEval, setAddToEval] = useState(true);
+  const [addToEval, setAddToEval] = useState(false);
   const [createSuggestion, setCreateSuggestion] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -127,36 +129,34 @@ export default function HumanReviewsPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadSuggestions = async () => {
-    const response = await fetch(`/api/rule-suggestions?status=open&tenantId=${tenantId}`);
+    if (!canManageGlobal) return;
+    const response = await authenticatedFetch(
+      `/api/rule-suggestions?status=open&tenantId=${tenantId}`,
+    );
     if (!response.ok) throw await readError(response, t.errors.ruleSuggestionsLoadFailed);
     const payload = (await response.json()) as { items: RuleImprovementSuggestion[] };
     setSuggestions(payload.items);
   };
 
   const loadLabelingData = async () => {
-    const [
-      meResponse,
-      referenceResponse,
-      statsResponse,
-      disputesResponse,
-      trainingResponse,
-    ] = await Promise.all([
-      fetch('/api/auth/me'),
-      fetch('/api/labeling/reference'),
-      fetch('/api/reviewer-agreement-stats'),
-      fetch(`/api/disputed-cases?status=all&tenantId=${tenantId}`),
-      fetch(`/api/training/status?reviewerId=${reviewerId}&tenantId=${tenantId}`),
-    ]);
+    if (!canManageGlobal) return;
+    const [meResponse, referenceResponse, statsResponse, disputesResponse, trainingResponse] =
+      await Promise.all([
+        authenticatedFetch('/api/auth/me'),
+        authenticatedFetch('/api/labeling/reference'),
+        authenticatedFetch('/api/reviewer-agreement-stats'),
+        authenticatedFetch(`/api/disputed-cases?status=all&tenantId=${tenantId}`),
+        authenticatedFetch(`/api/training/status?reviewerId=${reviewerId}&tenantId=${tenantId}`),
+      ]);
     if (!meResponse.ok) throw await readError(meResponse, t.errors.permissionLoadFailed);
-    if (!referenceResponse.ok) throw await readError(referenceResponse, t.errors.referenceLoadFailed);
+    if (!referenceResponse.ok)
+      throw await readError(referenceResponse, t.errors.referenceLoadFailed);
     if (!statsResponse.ok) throw await readError(statsResponse, t.errors.statsLoadFailed);
     if (!disputesResponse.ok) throw await readError(disputesResponse, t.errors.disputesLoadFailed);
     if (!trainingResponse.ok) throw await readError(trainingResponse, t.errors.trainingLoadFailed);
     await meResponse.json();
     setLabelingReference((await referenceResponse.json()) as LabelingReference);
-    setAgreementStats(
-      ((await statsResponse.json()) as { items: ReviewerAgreementStats[] }).items,
-    );
+    setAgreementStats(((await statsResponse.json()) as { items: ReviewerAgreementStats[] }).items);
     setDisputedCases(((await disputesResponse.json()) as { items: DisputedCase[] }).items);
     setTrainingStatus((await trainingResponse.json()) as TrainingStatus);
   };
@@ -167,7 +167,7 @@ export default function HumanReviewsPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/reviews?status=pending&tenantId=${tenantId}`);
+      const response = await authenticatedFetch(`/api/reviews?status=pending&tenantId=${tenantId}`);
       if (!response.ok) throw await readError(response, t.errors.ticketsLoadFailed);
       const payload = (await response.json()) as { items: HumanReviewTicket[] };
       setTickets(payload.items);
@@ -189,7 +189,7 @@ export default function HumanReviewsPage() {
   }, [tenantId]);
 
   const addSelectedToEval = async (ticket: HumanReviewTicket) => {
-    const response = await fetch(`/api/reviews/${ticket.id}/add-to-eval`, {
+    const response = await authenticatedFetch(`/api/reviews/${ticket.id}/add-to-eval`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -201,7 +201,7 @@ export default function HumanReviewsPage() {
   };
 
   const createSelectedRuleSuggestion = async (ticket: HumanReviewTicket) => {
-    const response = await fetch(`/api/reviews/${ticket.id}/create-rule-suggestion`, {
+    const response = await authenticatedFetch(`/api/reviews/${ticket.id}/create-rule-suggestion`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -220,7 +220,7 @@ export default function HumanReviewsPage() {
     setError(null);
     setNotice(null);
     try {
-      const response = await fetch(`/api/reviews/${selected.id}/decision`, {
+      const response = await authenticatedFetch(`/api/reviews/${selected.id}/decision`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -233,10 +233,12 @@ export default function HumanReviewsPage() {
       });
       if (!response.ok) throw await readError(response, t.errors.decisionSubmitFailed);
       const updated = (await response.json()) as HumanReviewTicket;
-      if (addToEval) await addSelectedToEval(updated);
-      if (createSuggestion) await createSelectedRuleSuggestion(updated);
+      if (canManageGlobal && addToEval) await addSelectedToEval(updated);
+      if (canManageGlobal && createSuggestion) await createSelectedRuleSuggestion(updated);
       setSelected(updated);
-      setNotice(t.notices.decisionSubmitted.replace('{decision}', enums.reviewDecision[finalDecision]));
+      setNotice(
+        t.notices.decisionSubmitted.replace('{decision}', enums.reviewDecision[finalDecision]),
+      );
       await loadTickets();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t.errors.decisionSubmitFailed);
@@ -254,7 +256,10 @@ export default function HumanReviewsPage() {
         description: sensitiveCopy.humanDecisionDescription,
         impact: [
           sensitiveCopy.reviewTicketImpact.replace('{id}', selected.id),
-          sensitiveCopy.humanDecisionImpact.replace('{decision}', enums.reviewDecision[finalDecision]),
+          sensitiveCopy.humanDecisionImpact.replace(
+            '{decision}',
+            enums.reviewDecision[finalDecision],
+          ),
         ],
         confirmText: 'SUBMIT DECISION',
         confirmButtonLabel: sensitiveCopy.submitDecision,
@@ -274,7 +279,7 @@ export default function HumanReviewsPage() {
         .split(',')
         .map((category) => category.trim())
         .filter(Boolean);
-      const response = await fetch(`/api/reviews/${selected.id}/reviewer-decisions`, {
+      const response = await authenticatedFetch(`/api/reviews/${selected.id}/reviewer-decisions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -304,7 +309,7 @@ export default function HumanReviewsPage() {
         .split(',')
         .map((category) => category.trim())
         .filter(Boolean);
-      const response = await fetch(`/api/disputed-cases/${dispute.id}/resolve`, {
+      const response = await authenticatedFetch(`/api/disputed-cases/${dispute.id}/resolve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -331,7 +336,10 @@ export default function HumanReviewsPage() {
         description: sensitiveCopy.humanDecisionDescription,
         impact: [
           sensitiveCopy.reviewTicketImpact.replace('{id}', dispute.reviewTicketId),
-          sensitiveCopy.humanDecisionImpact.replace('{decision}', enums.reviewDecision[labelFinalDecision]),
+          sensitiveCopy.humanDecisionImpact.replace(
+            '{decision}',
+            enums.reviewDecision[labelFinalDecision],
+          ),
         ],
         confirmText: 'SUBMIT DECISION',
         confirmButtonLabel: sensitiveCopy.submitDecision,
@@ -344,7 +352,7 @@ export default function HumanReviewsPage() {
   const resolveSuggestion = async (suggestion: RuleImprovementSuggestion) => {
     setError(null);
     try {
-      const response = await fetch(`/api/rule-suggestions/${suggestion.id}/resolve`, {
+      const response = await authenticatedFetch(`/api/rule-suggestions/${suggestion.id}/resolve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -363,7 +371,7 @@ export default function HumanReviewsPage() {
   const completeTraining = async () => {
     setError(null);
     try {
-      const response = await fetch('/api/training/complete', {
+      const response = await authenticatedFetch('/api/training/complete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -481,7 +489,9 @@ export default function HumanReviewsPage() {
                 </div>
                 <div>
                   <span>{t.facts.status}</span>
-                  <strong>{selected.status === 'pending' ? t.status.pending : t.status.completed}</strong>
+                  <strong>
+                    {selected.status === 'pending' ? t.status.pending : t.status.completed}
+                  </strong>
                 </div>
               </div>
 
@@ -564,10 +574,7 @@ export default function HumanReviewsPage() {
                 <div className="form-grid">
                   <label>
                     <span>{t.feedback.reviewerId}</span>
-                    <input
-                      value={labelReviewerId}
-                      onChange={(event) => setLabelReviewerId(event.target.value)}
-                    />
+                    <input value={labelReviewerId} readOnly />
                   </label>
                   <label>
                     <span>{t.feedback.finalDecision}</span>
@@ -585,9 +592,7 @@ export default function HumanReviewsPage() {
                     </select>
                   </label>
                   <label>
-                    <span title={t.feedback.feedbackTypeTooltip}>
-                      {t.feedback.feedbackType}
-                    </span>
+                    <span title={t.feedback.feedbackTypeTooltip}>{t.feedback.feedbackType}</span>
                     <select
                       value={feedbackType}
                       onChange={(event) =>
@@ -629,22 +634,26 @@ export default function HumanReviewsPage() {
                       ))}
                     </datalist>
                   </label>
-                  <label className="checkbox-row">
-                    <input
-                      checked={addToEval}
-                      type="checkbox"
-                      onChange={(event) => setAddToEval(event.target.checked)}
-                    />
-                    <span>{t.feedback.addToEval}</span>
-                  </label>
-                  <label className="checkbox-row">
-                    <input
-                      checked={createSuggestion}
-                      type="checkbox"
-                      onChange={(event) => setCreateSuggestion(event.target.checked)}
-                    />
-                    <span>{t.feedback.createSuggestion}</span>
-                  </label>
+                  {canManageGlobal ? (
+                    <>
+                      <label className="checkbox-row">
+                        <input
+                          checked={addToEval}
+                          type="checkbox"
+                          onChange={(event) => setAddToEval(event.target.checked)}
+                        />
+                        <span>{t.feedback.addToEval}</span>
+                      </label>
+                      <label className="checkbox-row">
+                        <input
+                          checked={createSuggestion}
+                          type="checkbox"
+                          onChange={(event) => setCreateSuggestion(event.target.checked)}
+                        />
+                        <span>{t.feedback.createSuggestion}</span>
+                      </label>
+                    </>
+                  ) : null}
                 </div>
                 <label className="description-field review-comment">
                   <span>{t.feedback.comment}</span>
@@ -657,22 +666,24 @@ export default function HumanReviewsPage() {
                 </label>
                 <p className="empty-state">
                   {t.feedback.currentType.replace('{type}', enums.feedbackType[feedbackType])}
-                  {labelingReference?.feedbackTypes.find((entry) => entry.type === feedbackType)?.meaning ??
-                    t.feedback.defaultTypeMeaning}{' '}
+                  {labelingReference?.feedbackTypes.find((entry) => entry.type === feedbackType)
+                    ?.meaning ?? t.feedback.defaultTypeMeaning}{' '}
                   <a className="text-link" href="/help-center">
                     {t.feedback.viewDefinitions}
                   </a>
                 </p>
                 {canWriteReview ? (
                   <div className="decision-buttons">
-                    <button
-                      className="decision-button decision-button--request_revision"
-                      disabled={isSubmitting}
-                      type="button"
-                      onClick={() => void submitReviewerLabel()}
-                    >
-                      {t.feedback.submitMultiLabel}
-                    </button>
+                    {canManageGlobal ? (
+                      <button
+                        className="decision-button decision-button--request_revision"
+                        disabled={isSubmitting}
+                        type="button"
+                        onClick={() => void submitReviewerLabel()}
+                      >
+                        {t.feedback.submitMultiLabel}
+                      </button>
+                    ) : null}
                     {reviewDecisions.map((decision) => (
                       <button
                         className={`decision-button decision-button--${decision.toLowerCase()}`}
@@ -710,111 +721,113 @@ export default function HumanReviewsPage() {
           )}
         </section>
 
-        <aside className="review-queue">
-          <div className="section-heading section-heading--stack">
-            <p className="section-label">{t.guide.eyebrow}</p>
-            <h2>{t.guide.riskTitle}</h2>
-          </div>
-          <div className="review-ticket-list">
-            {labelingReference?.riskLevels.map((level) => (
-              <article className="review-ticket" key={level.level}>
-                <span>{level.level}</span>
-                <strong>{level.recommendedAction}</strong>
-                <small>{level.meaning}</small>
-              </article>
-            ))}
-          </div>
+        {canManageGlobal ? (
+          <aside className="review-queue">
+            <div className="section-heading section-heading--stack">
+              <p className="section-label">{t.guide.eyebrow}</p>
+              <h2>{t.guide.riskTitle}</h2>
+            </div>
+            <div className="review-ticket-list">
+              {labelingReference?.riskLevels.map((level) => (
+                <article className="review-ticket" key={level.level}>
+                  <span>{level.level}</span>
+                  <strong>{level.recommendedAction}</strong>
+                  <small>{level.meaning}</small>
+                </article>
+              ))}
+            </div>
 
-          <div className="section-heading section-heading--stack">
-            <p className="section-label">{t.guide.feedbackEyebrow}</p>
-            <h2>{t.guide.feedbackTitle}</h2>
-          </div>
-          <div className="review-ticket-list">
-            {labelingReference?.feedbackTypes.slice(0, 5).map((entry) => (
-              <article className="review-ticket" key={entry.type}>
-                <span>{enums.feedbackType[entry.type]}</span>
-                <small>{entry.meaning}</small>
-              </article>
-            ))}
-          </div>
+            <div className="section-heading section-heading--stack">
+              <p className="section-label">{t.guide.feedbackEyebrow}</p>
+              <h2>{t.guide.feedbackTitle}</h2>
+            </div>
+            <div className="review-ticket-list">
+              {labelingReference?.feedbackTypes.slice(0, 5).map((entry) => (
+                <article className="review-ticket" key={entry.type}>
+                  <span>{enums.feedbackType[entry.type]}</span>
+                  <small>{entry.meaning}</small>
+                </article>
+              ))}
+            </div>
 
-          <div className="section-heading section-heading--stack">
-            <p className="section-label">{t.guide.agreementEyebrow}</p>
-            <h2>{t.guide.agreementTitle}</h2>
-          </div>
-          <div className="review-ticket-list">
-            {agreementStats.map((stat) => (
-              <article className="review-ticket" key={stat.reviewerId}>
-                <span>{formatPercent(stat.agreementRate)}</span>
-                <strong>{stat.reviewerId}</strong>
-                <small>
-                  {t.guide.agreementSummary
-                    .replace('{agree}', String(stat.agreementCount))
-                    .replace('{disagree}', String(stat.disagreementCount))}
-                </small>
-              </article>
-            ))}
-            {agreementStats.length === 0 ? (
-              <p className="empty-state">{t.guide.noAgreementStats}</p>
-            ) : null}
-          </div>
+            <div className="section-heading section-heading--stack">
+              <p className="section-label">{t.guide.agreementEyebrow}</p>
+              <h2>{t.guide.agreementTitle}</h2>
+            </div>
+            <div className="review-ticket-list">
+              {agreementStats.map((stat) => (
+                <article className="review-ticket" key={stat.reviewerId}>
+                  <span>{formatPercent(stat.agreementRate)}</span>
+                  <strong>{stat.reviewerId}</strong>
+                  <small>
+                    {t.guide.agreementSummary
+                      .replace('{agree}', String(stat.agreementCount))
+                      .replace('{disagree}', String(stat.disagreementCount))}
+                  </small>
+                </article>
+              ))}
+              {agreementStats.length === 0 ? (
+                <p className="empty-state">{t.guide.noAgreementStats}</p>
+              ) : null}
+            </div>
 
-          <div className="section-heading section-heading--stack">
-            <p className="section-label">{t.disputes.eyebrow}</p>
-            <h2>{t.disputes.title}</h2>
-          </div>
-          <div className="review-ticket-list">
-            {disputedCases.map((dispute) => (
-              <article className="review-ticket" key={dispute.id}>
-                <span>{dispute.status}</span>
-                <strong>{dispute.reviewTicketId}</strong>
-                <small>
-                  {dispute.reason} ·{' '}
-                  {t.disputes.labelCount.replace(
-                    '{count}',
-                    String(dispute.reviewerDecisionIds.length),
-                  )}
-                </small>
-                {dispute.status === 'open' && canWriteReview ? (
+            <div className="section-heading section-heading--stack">
+              <p className="section-label">{t.disputes.eyebrow}</p>
+              <h2>{t.disputes.title}</h2>
+            </div>
+            <div className="review-ticket-list">
+              {disputedCases.map((dispute) => (
+                <article className="review-ticket" key={dispute.id}>
+                  <span>{dispute.status}</span>
+                  <strong>{dispute.reviewTicketId}</strong>
+                  <small>
+                    {dispute.reason} ·{' '}
+                    {t.disputes.labelCount.replace(
+                      '{count}',
+                      String(dispute.reviewerDecisionIds.length),
+                    )}
+                  </small>
+                  {dispute.status === 'open' && canWriteReview ? (
+                    <button
+                      className="ghost-button"
+                      type="button"
+                      onClick={() => confirmResolveDispute(dispute)}
+                    >
+                      {t.disputes.resolveWithCurrentLabel}
+                    </button>
+                  ) : null}
+                </article>
+              ))}
+              {disputedCases.length === 0 ? (
+                <p className="empty-state empty-state--pass">{t.disputes.empty}</p>
+              ) : null}
+            </div>
+
+            <div className="section-heading section-heading--stack">
+              <p className="section-label">{t.suggestions.eyebrow}</p>
+              <h2>{t.suggestions.title}</h2>
+            </div>
+            <div className="review-ticket-list">
+              {suggestions.map((suggestion) => (
+                <article className="review-ticket" key={suggestion.id}>
+                  <span>{enums.feedbackType[suggestion.feedbackType]}</span>
+                  <strong>{suggestion.title}</strong>
+                  <small>{suggestion.description}</small>
                   <button
                     className="ghost-button"
                     type="button"
-                    onClick={() => confirmResolveDispute(dispute)}
+                    onClick={() => void resolveSuggestion(suggestion)}
                   >
-                    {t.disputes.resolveWithCurrentLabel}
+                    {t.suggestions.resolve}
                   </button>
-                ) : null}
-              </article>
-            ))}
-            {disputedCases.length === 0 ? (
-              <p className="empty-state empty-state--pass">{t.disputes.empty}</p>
-            ) : null}
-          </div>
-
-          <div className="section-heading section-heading--stack">
-            <p className="section-label">{t.suggestions.eyebrow}</p>
-            <h2>{t.suggestions.title}</h2>
-          </div>
-          <div className="review-ticket-list">
-            {suggestions.map((suggestion) => (
-              <article className="review-ticket" key={suggestion.id}>
-                <span>{enums.feedbackType[suggestion.feedbackType]}</span>
-                <strong>{suggestion.title}</strong>
-                <small>{suggestion.description}</small>
-                <button
-                  className="ghost-button"
-                  type="button"
-                  onClick={() => void resolveSuggestion(suggestion)}
-                >
-                  {t.suggestions.resolve}
-                </button>
-              </article>
-            ))}
-            {suggestions.length === 0 ? (
-              <p className="empty-state">{t.suggestions.empty}</p>
-            ) : null}
-          </div>
-        </aside>
+                </article>
+              ))}
+              {suggestions.length === 0 ? (
+                <p className="empty-state">{t.suggestions.empty}</p>
+              ) : null}
+            </div>
+          </aside>
+        ) : null}
       </section>
       {pendingSensitiveAction ? (
         <SensitiveActionDialog

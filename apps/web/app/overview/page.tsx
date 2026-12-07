@@ -1,5 +1,8 @@
 'use client';
 
+import { authenticatedFetch } from '../auth/client';
+
+
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import type { AuditResult, HumanReviewFeedbackType, HumanReviewTicket, RiskCategory } from '@job-compliance/shared';
@@ -75,7 +78,7 @@ const emptyDashboardState: DashboardState = {
 };
 
 async function fetchOptional<T>(url: string): Promise<T | null> {
-  const response = await fetch(url);
+  const response = await authenticatedFetch(url);
   if (!response.ok) return null;
   return (await response.json()) as T;
 }

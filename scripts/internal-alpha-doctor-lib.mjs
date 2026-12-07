@@ -6,7 +6,7 @@ import { URL } from 'node:url';
 
 const minimumNode = [20, 9, 0];
 const minimumNpm = [10, 0, 0];
-const approvedExtensionPermissions = ['activeTab', 'storage', 'tabs'];
+const approvedExtensionPermissions = ['activeTab', 'identity', 'storage', 'tabs'];
 const readinessRequiredFiles = [
   'package.json',
   'apps/extension/manifest.json',

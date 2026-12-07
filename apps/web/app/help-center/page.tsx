@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { authenticatedFetch } from '../auth/client';
+import { useAuth } from '../auth/auth-provider';
 
-const tenantId = 'tenant_web';
-const reviewerId = 'mock_reviewer_web';
+import { useEffect, useState } from 'react';
 
 interface HelpCenterPayload {
   documents: Array<{ title: string; path: string; summary: string }>;
@@ -25,12 +25,15 @@ interface TrainingStatus {
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await authenticatedFetch(url, init);
   if (!response.ok) throw new Error(`请求失败（HTTP ${response.status}）`);
   return (await response.json()) as T;
 }
 
 export default function HelpCenterPage() {
+  const auth = useAuth();
+  const { tenantId, userId: reviewerId } = auth;
+  const canManageGlobal = auth.can('global:manage');
   const [help, setHelp] = useState<HelpCenterPayload | null>(null);
   const [status, setStatus] = useState<TrainingStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,9 +42,11 @@ export default function HelpCenterPage() {
   const load = async () => {
     const [helpPayload, statusPayload] = await Promise.all([
       fetchJson<HelpCenterPayload>('/api/help-center'),
-      fetchJson<TrainingStatus>(
-        `/api/training/status?reviewerId=${reviewerId}&tenantId=${tenantId}`,
-      ),
+      canManageGlobal
+        ? fetchJson<TrainingStatus>(
+            `/api/training/status?reviewerId=${reviewerId}&tenantId=${tenantId}`,
+          )
+        : Promise.resolve(null),
     ]);
     setHelp(helpPayload);
     setStatus(statusPayload);
@@ -105,24 +110,30 @@ export default function HelpCenterPage() {
       {error ? <div className="error-message">{error}</div> : null}
       {notice ? <div className="success-message">{notice}</div> : null}
 
-      {!status?.completed ? (
-        <section className="monitoring-panel">
-          <div className="section-heading section-heading--stack">
-            <p className="section-label">Required</p>
-            <h2>首次使用培训确认</h2>
+      {canManageGlobal ? (
+        !status?.completed ? (
+          <section className="monitoring-panel">
+            <div className="section-heading section-heading--stack">
+              <p className="section-label">Required</p>
+              <h2>首次使用培训确认</h2>
+            </div>
+            <p className="empty-state">
+              你还没有完成培训确认。请阅读培训文档、风险等级和反馈类型定义后，再提交人工反馈或将样本加入评估集。
+            </p>
+            <button
+              className="submit-button submit-button--inline"
+              type="button"
+              onClick={() => void completeTraining()}
+            >
+              我已完成阅读并理解反馈口径
+            </button>
+          </section>
+        ) : (
+          <div className="success-message">
+            已完成培训确认：{status.completion?.completedAt ?? '已记录'}
           </div>
-          <p className="empty-state">
-            你还没有完成培训确认。请阅读培训文档、风险等级和反馈类型定义后，再提交人工反馈或将样本加入评估集。
-          </p>
-          <button className="submit-button submit-button--inline" type="button" onClick={() => void completeTraining()}>
-            我已完成阅读并理解反馈口径
-          </button>
-        </section>
-      ) : (
-        <div className="success-message">
-          已完成培训确认：{status.completion?.completedAt ?? '已记录'}
-        </div>
-      )}
+        )
+      ) : null}
 
       <section className="monitoring-grid">
         <article className="monitoring-panel">

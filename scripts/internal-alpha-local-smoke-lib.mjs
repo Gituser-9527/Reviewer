@@ -1,7 +1,7 @@
 /* global URL */
 import { createHash, randomUUID } from 'node:crypto';
 
-export const approvedManifestPermissions = Object.freeze(['activeTab', 'storage', 'tabs']);
+export const approvedManifestPermissions = Object.freeze(['activeTab', 'identity', 'storage', 'tabs']);
 
 export const manualSmokeSteps = Object.freeze([
   '在 Chromium 工具栏中手动打开扩展 Popup。',

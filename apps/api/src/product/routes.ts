@@ -6,7 +6,11 @@ import type { AuthServices } from '../auth/service.js';
 import type { BetaTrialService } from '../beta-trial/service.js';
 import type { HumanReviewStore } from '../reviews/store.js';
 import type { RuntimeServices } from '../runtime/services.js';
-import { exportAuditResultCsv, exportAuditResultMarkdown, exportAuditResultPdf } from './report-export.js';
+import {
+  exportAuditResultCsv,
+  exportAuditResultMarkdown,
+  exportAuditResultPdf,
+} from './report-export.js';
 import {
   apiKeyParamsSchema,
   createApiKeySchema,
@@ -79,12 +83,14 @@ export function registerProductRoutes(
   });
 
   app.post('/api/product/tenants', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'global:manage');
     const body = createTenantSchema.parse(request.body);
     const tenant = dependencies.productService.createTenant(body);
     return reply.code(201).send(tenant);
   });
 
   app.get('/api/product/tenants/:tenantId', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'settings:read');
     const params = tenantParamsSchema.parse(request.params);
     dependencies.authServices?.authService.requireTenantAccess(request, params.tenantId);
     const tenant = dependencies.productService.getTenant(params.tenantId);
@@ -97,6 +103,7 @@ export function registerProductRoutes(
   });
 
   app.patch('/api/product/tenants/:tenantId/brand', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'settings:write');
     const params = tenantParamsSchema.parse(request.params);
     dependencies.authServices?.authService.requireTenantAccess(request, params.tenantId);
     const body = updateBrandSchema.parse(request.body);
@@ -110,6 +117,7 @@ export function registerProductRoutes(
   });
 
   app.post('/api/product/tenants/:tenantId/api-keys', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'settings:write');
     const params = tenantParamsSchema.parse(request.params);
     dependencies.authServices?.authService.requireTenantAccess(request, params.tenantId);
     const body = createApiKeySchema.parse(request.body);
@@ -118,30 +126,34 @@ export function registerProductRoutes(
   });
 
   app.get('/api/product/tenants/:tenantId/api-keys', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'settings:read');
     const params = tenantParamsSchema.parse(request.params);
     dependencies.authServices?.authService.requireTenantAccess(request, params.tenantId);
     return reply.send({ items: dependencies.productService.listApiKeys(params.tenantId) });
   });
 
   app.delete('/api/product/api-keys/:id', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'settings:write');
     const params = apiKeyParamsSchema.parse(request.params);
-    const key = dependencies.productService.revokeApiKey(params.id);
+    const key = dependencies.productService.findApiKey(params.id);
     if (key === undefined) {
       return reply
         .code(404)
         .send(notFound(request.id, 'API_KEY_NOT_FOUND', 'API key was not found.'));
     }
     dependencies.authServices?.authService.requireTenantAccess(request, key.tenantId);
-    return reply.send(key);
+    return reply.send(dependencies.productService.revokeApiKey(params.id));
   });
 
   app.get('/api/product/tenants/:tenantId/usage', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'settings:read');
     const params = tenantParamsSchema.parse(request.params);
     dependencies.authServices?.authService.requireTenantAccess(request, params.tenantId);
     return reply.send(dependencies.productService.getUsage(params.tenantId));
   });
 
   app.post('/api/product/tenants/:tenantId/webhooks', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'settings:write');
     const params = tenantParamsSchema.parse(request.params);
     dependencies.authServices?.authService.requireTenantAccess(request, params.tenantId);
     const body = createWebhookSchema.parse(request.body);
@@ -150,18 +162,23 @@ export function registerProductRoutes(
   });
 
   app.get('/api/product/tenants/:tenantId/webhooks', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'settings:read');
     const params = tenantParamsSchema.parse(request.params);
     dependencies.authServices?.authService.requireTenantAccess(request, params.tenantId);
     return reply.send({ items: dependencies.productService.listWebhooks(params.tenantId) });
   });
 
   app.get('/api/product/tenants/:tenantId/webhook-deliveries', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'settings:read');
     const params = tenantParamsSchema.parse(request.params);
     dependencies.authServices?.authService.requireTenantAccess(request, params.tenantId);
-    return reply.send({ items: dependencies.productService.listWebhookDeliveries(params.tenantId) });
+    return reply.send({
+      items: dependencies.productService.listWebhookDeliveries(params.tenantId),
+    });
   });
 
   app.get('/api/audit/runs/:id/export', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'audit:read');
     const params = apiKeyParamsSchema.parse(request.params);
     const query = exportAuditReportQuerySchema.parse(request.query);
     const result = await dependencies.auditRunStore.findById(params.id, query.tenantId);
@@ -171,26 +188,37 @@ export function registerProductRoutes(
         .send(notFound(request.id, 'AUDIT_RUN_NOT_FOUND', 'Audit run was not found.'));
     }
     dependencies.authServices?.authService.requireTenantAccess(request, result.context.tenantId);
-    const brandConfig = dependencies.productService.getTenant(result.context.tenantId)?.brandConfig ?? {};
+    const brandConfig =
+      dependencies.productService.getTenant(result.context.tenantId)?.brandConfig ?? {};
     const reportOptions = {
       locale: query.locale,
       brand: {
-        ...(typeof brandConfig.displayName === 'string' ? { displayName: brandConfig.displayName } : {}),
+        ...(typeof brandConfig.displayName === 'string'
+          ? { displayName: brandConfig.displayName }
+          : {}),
         ...(typeof brandConfig.logoUrl === 'string' ? { logoUrl: brandConfig.logoUrl } : {}),
-        ...(typeof brandConfig.primaryColor === 'string' ? { primaryColor: brandConfig.primaryColor } : {}),
+        ...(typeof brandConfig.primaryColor === 'string'
+          ? { primaryColor: brandConfig.primaryColor }
+          : {}),
       },
     } as const;
     if (query.format === 'pdf') {
       const pdf = exportAuditResultPdf(result as AuditResult, reportOptions);
       return reply
         .type('application/pdf')
-        .header('content-disposition', `attachment; filename="${result.auditId}-${query.locale}.pdf"`)
+        .header(
+          'content-disposition',
+          `attachment; filename="${result.auditId}-${query.locale}.pdf"`,
+        )
         .send(pdf);
     }
     if (query.format === 'markdown') {
       return reply
         .type('text/markdown; charset=utf-8')
-        .header('content-disposition', `attachment; filename="${result.auditId}-${query.locale}.md"`)
+        .header(
+          'content-disposition',
+          `attachment; filename="${result.auditId}-${query.locale}.md"`,
+        )
         .send(exportAuditResultMarkdown(result as AuditResult, reportOptions));
     }
     const csv = exportAuditResultCsv(result as AuditResult, reportOptions);

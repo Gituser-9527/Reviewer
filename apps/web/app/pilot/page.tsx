@@ -1,5 +1,9 @@
 'use client';
 
+import { authenticatedFetch } from '../auth/client';
+import { useAuth } from '../auth/auth-provider';
+
+
 import { useEffect, useState, type FormEvent } from 'react';
 
 type PilotMode = 'shadow_mode' | 'assist_mode' | 'enforce_mode';
@@ -78,19 +82,20 @@ function asPercent(value: number): string {
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await authenticatedFetch(url, init);
   if (!response.ok) throw new Error(`请求失败（HTTP ${response.status}）`);
   return (await response.json()) as T;
 }
 
 export default function PilotPage() {
+  const { tenantId } = useAuth();
   const [projects, setProjects] = useState<PilotProject[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dashboard, setDashboard] = useState<PilotDashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [form, setForm] = useState({
-    tenantId: 'tenant_web',
+    tenantId,
     name: '客户招聘合规试点',
     startDate: '2026-06-26',
     endDate: '2026-07-26',
@@ -108,7 +113,7 @@ export default function PilotPage() {
   const [operationsForm, setOperationsForm] = useState({ stage: 'preparation', blockers: '' });
 
   const loadProjects = async () => {
-    const payload = await fetchJson<{ items: PilotProject[] }>('/api/pilots/projects');
+    const payload = await fetchJson<{ items: PilotProject[] }>(`/api/pilots/projects?tenantId=${encodeURIComponent(tenantId)}`);
     setProjects(payload.items);
     const firstId = selectedId ?? payload.items[0]?.id ?? null;
     setSelectedId(firstId);
@@ -161,7 +166,7 @@ export default function PilotPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          tenantId: form.tenantId.trim(),
+          tenantId,
           name: form.name.trim(),
           startDate: form.startDate,
           endDate: form.endDate,
@@ -258,7 +263,7 @@ export default function PilotPage() {
               <input
                 required
                 value={form.tenantId}
-                onChange={(event) => setForm((current) => ({ ...current, tenantId: event.target.value }))}
+                readOnly
               />
             </label>
             <label>

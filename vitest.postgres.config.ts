@@ -6,6 +6,7 @@ export default defineConfig({
       'apps/**/*.postgres.test.ts',
       'packages/database/src/repository.integration.test.ts',
       'packages/database/src/learning-feedback-repository.postgres.test.ts',
+      'packages/database/src/auth-repository.postgres.test.ts',
     ],
   },
 });

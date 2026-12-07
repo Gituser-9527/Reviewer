@@ -49,6 +49,7 @@ async function createTenantAndKey(app: ReturnType<typeof buildApp>) {
   await app.inject({
     method: 'POST',
     url: '/api/product/tenants',
+    headers: superAdminIdentity(),
     payload: {
       tenantId: 'tenant_v1',
       tenantName: 'V1 Tenant',
@@ -65,7 +66,9 @@ async function createTenantAndKey(app: ReturnType<typeof buildApp>) {
 
 describe('external integration layer routes', () => {
   it('exposes OpenAPI, audits with API key, returns stable response and sends signed webhook tests', async () => {
-    const app = buildApp({ auditJob: async (input, request, runtime) => fakeAudit(input, request, runtime) });
+    const app = buildApp({
+      auditJob: async (input, request, runtime) => fakeAudit(input, request, runtime),
+    });
     apps.push(app);
     const apiKey = await createTenantAndKey(app);
 
@@ -150,7 +153,9 @@ describe('external integration layer routes', () => {
       headers: { authorization: `Bearer ${apiKey}` },
     });
     expect(deliveriesResponse.statusCode).toBe(200);
-    expect(deliveriesResponse.json<{ items: Array<{ event: string; signature: string }> }>().items).toEqual(
+    expect(
+      deliveriesResponse.json<{ items: Array<{ event: string; signature: string }> }>().items,
+    ).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ event: 'audit.completed', signature: expect.any(String) }),
       ]),
@@ -171,7 +176,9 @@ describe('external integration layer routes', () => {
   });
 
   it('accepts JSONL batch imports and exposes batch status', async () => {
-    const app = buildApp({ auditJob: async (input, request, runtime) => fakeAudit(input, request, runtime) });
+    const app = buildApp({
+      auditJob: async (input, request, runtime) => fakeAudit(input, request, runtime),
+    });
     apps.push(app);
     const apiKey = await createTenantAndKey(app);
     const jsonl = [

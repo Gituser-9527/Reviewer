@@ -44,6 +44,9 @@ export interface AuthContext {
   role: Role;
   tenantId?: string;
   permissions: Permission[];
+  /** Formal sessions are bound to one explicitly selected tenant. */
+  tenantBound?: boolean;
+  scopes?: string[];
 }
 
 export interface AuditOperationLogRecord {
@@ -75,7 +78,14 @@ export interface RulePublishApprovalRecord {
 
 const permissionsByRole: Record<Role, Permission[]> = {
   SUPER_ADMIN: [...permissions],
-  TENANT_ADMIN: ['audit:read', 'review:read', 'eval:read', 'settings:read', 'settings:write', 'learning-feedback:read'],
+  TENANT_ADMIN: [
+    'audit:read',
+    'review:read',
+    'eval:read',
+    'settings:read',
+    'settings:write',
+    'learning-feedback:read',
+  ],
   COMPLIANCE_MANAGER: [
     'audit:read',
     'review:read',
@@ -92,11 +102,21 @@ const permissionsByRole: Record<Role, Permission[]> = {
     'learning-feedback:write',
     'learning-feedback:review',
   ],
-  REVIEWER: ['audit:read', 'review:read', 'review:write', 'learning-feedback:read', 'learning-feedback:write'],
+  REVIEWER: [
+    'audit:read',
+    'review:read',
+    'review:write',
+    'learning-feedback:read',
+    'learning-feedback:write',
+  ],
   RULE_OPERATOR: ['rule:read', 'rule:edit_draft', 'review:read', 'eval:read'],
   VIEWER: ['audit:read', 'review:read', 'rule:read', 'runtime:read', 'eval:read'],
   AUDIT_OPERATOR: ['audit:read', 'audit:write'],
 };
+
+export function permissionsForRole(role: Role): Permission[] {
+  return [...permissionsByRole[role]];
+}
 
 function headerValue(request: FastifyRequest, name: string): string | undefined {
   const value = request.headers[name.toLowerCase()];
@@ -120,26 +140,53 @@ export class AuthorizationError extends Error {
 }
 
 export class AuthService {
-  constructor(private readonly env: NodeJS.ProcessEnv = process.env) {}
+  private readonly verifiedContexts = new WeakMap<FastifyRequest, AuthContext>();
+  constructor(
+    private readonly env: NodeJS.ProcessEnv = process.env,
+    private readonly allowTestIdentity = env.NODE_ENV === 'test',
+  ) {}
+  bindVerifiedContext(request: FastifyRequest, context: AuthContext): void {
+    this.verifiedContexts.set(request, structuredClone(context));
+  }
+  verifiedContext(request: FastifyRequest): AuthContext | undefined {
+    const context = this.verifiedContexts.get(request);
+    return context === undefined ? undefined : structuredClone(context);
+  }
   getContext(request: FastifyRequest): AuthContext {
+    const verified = this.verifiedContext(request);
+    if (verified !== undefined) return verified;
     const authorization = headerValue(request, 'authorization');
     const tenantId = headerValue(request, 'x-tenant-id');
     const token = this.env.DEV_EXTENSION_AUTH_TOKEN;
-    const enabled = (this.env.NODE_ENV === 'development' || this.env.NODE_ENV === 'test') && this.env.DEV_EXTENSION_AUTH_ENABLED === 'true';
+    const enabled =
+      (this.env.NODE_ENV === 'development' || this.env.NODE_ENV === 'test') &&
+      this.env.DEV_EXTENSION_AUTH_ENABLED === 'true';
     if (authorization !== undefined) {
-      if (!enabled || !token || !authorization.startsWith('Bearer ') || !equal(authorization.slice(7), token)) {
+      if (
+        !enabled ||
+        !token ||
+        !authorization.startsWith('Bearer ') ||
+        !equal(authorization.slice(7), token)
+      ) {
         throw new AuthorizationError('AUTHENTICATION_REQUIRED', 'Authentication is required.');
       }
       const boundTenant = this.env.DEV_EXTENSION_TENANT_ID;
-      if (!boundTenant || tenantId !== boundTenant) throw new AuthorizationError('TENANT_FORBIDDEN', 'Tenant data is outside current scope.');
-      return { userId: 'local-extension-dev', role: 'AUDIT_OPERATOR', tenantId: boundTenant, permissions: permissionsByRole.AUDIT_OPERATOR };
+      if (!boundTenant || tenantId !== boundTenant)
+        throw new AuthorizationError('TENANT_FORBIDDEN', 'Tenant data is outside current scope.');
+      return {
+        userId: 'local-extension-dev',
+        role: 'AUDIT_OPERATOR',
+        tenantId: boundTenant,
+        permissions: permissionsByRole.AUDIT_OPERATOR,
+      };
     }
     // Header roles are a test-only transport fixture. They are never accepted by a deployed API.
-    if (this.env.NODE_ENV !== 'test') {
+    if (this.env.NODE_ENV !== 'test' || !this.allowTestIdentity) {
       throw new AuthorizationError('AUTHENTICATION_REQUIRED', 'Authentication is required.');
     }
     const role = normalizeRole(headerValue(request, 'x-user-role'));
-    if (!role) throw new AuthorizationError('AUTHENTICATION_REQUIRED', 'Authentication is required.');
+    if (!role)
+      throw new AuthorizationError('AUTHENTICATION_REQUIRED', 'Authentication is required.');
     return {
       userId: headerValue(request, 'x-user-id') ?? 'dev_super_admin',
       role,
@@ -165,7 +212,7 @@ export class AuthService {
 
   requireTenantAccess(request: FastifyRequest, tenantId: string): AuthContext {
     const context = this.getContext(request);
-    if (context.role === 'SUPER_ADMIN') return context;
+    if (context.role === 'SUPER_ADMIN' && context.tenantBound !== true) return context;
     if (context.tenantId !== tenantId) {
       throw new AuthorizationError('TENANT_FORBIDDEN', 'Tenant data is outside current scope.');
     }
@@ -274,9 +321,11 @@ export interface AuthServices {
   rulePublishApprovalService: RulePublishApprovalService;
 }
 
-export function createAuthServices(): AuthServices {
+export function createAuthServices(
+  allowTestIdentity = process.env.NODE_ENV === 'test',
+): AuthServices {
   return {
-    authService: new AuthService(),
+    authService: new AuthService(process.env, allowTestIdentity),
     auditLogService: new AuditOperationLogService(),
     rulePublishApprovalService: new RulePublishApprovalService(),
   };

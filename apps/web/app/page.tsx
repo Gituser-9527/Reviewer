@@ -1,5 +1,8 @@
 'use client';
 
+import { authenticatedFetch } from './auth/client';
+
+
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type {
   ApiErrorResponse,
@@ -202,6 +205,7 @@ function AuditInputForm({
       <label className="audit-workbench-description">
         <span>{t.input.description}</span>
         <textarea
+          aria-label={t.input.description}
           required
           maxLength={50_000}
           rows={16}
@@ -690,7 +694,8 @@ export default function HomePage() {
 
   useEffect(() => {
     const loadDemoCases = async () => {
-      const response = await fetch('/api/demo');
+      if (!auth.can('global:manage')) return;
+      const response = await authenticatedFetch('/api/demo');
       if (!response.ok) return;
       const payload = (await response.json()) as { auditCases?: DemoAuditCase[] };
       setDemoCases(payload.auditCases ?? []);
@@ -803,7 +808,7 @@ export default function HomePage() {
     setNotice(null);
     try {
       const datasetId = 'web_saved_audit_samples';
-      await fetch('/api/evals/datasets', {
+      await authenticatedFetch('/api/evals/datasets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -813,7 +818,7 @@ export default function HomePage() {
           description: t.eval.datasetDescription,
         }),
       }).catch(() => undefined);
-      const response = await fetch(`/api/evals/datasets/${datasetId}/cases`, {
+      const response = await authenticatedFetch(`/api/evals/datasets/${datasetId}/cases`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

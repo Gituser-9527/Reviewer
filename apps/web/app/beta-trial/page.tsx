@@ -1,5 +1,8 @@
 'use client';
 
+import { authenticatedFetch } from '../auth/client';
+import { useAuth } from '../auth/auth-provider';
+
 import { useEffect, useState, type FormEvent } from 'react';
 
 type BetaTrialMode = 'shadow_mode' | 'assist_mode' | 'enforce_mode';
@@ -56,7 +59,7 @@ function asPercent(value: number): string {
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await authenticatedFetch(url, init);
   if (!response.ok) throw new Error(`请求失败（HTTP ${response.status}）`);
   return (await response.json()) as T;
 }
@@ -65,16 +68,23 @@ export default function BetaTrialPage() {
   const [modes, setModes] = useState<TenantLevelModeRecord[]>([]);
   const [runs, setRuns] = useState<BetaTrialRunRecord[]>([]);
   const [report, setReport] = useState<BetaTrialReport | null>(null);
-  const [tenantId, setTenantId] = useState('tenant_web');
+  const auth = useAuth();
+  const { tenantId } = auth;
   const [mode, setMode] = useState<BetaTrialMode>('shadow_mode');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = async () => {
     const [modePayload, runPayload, reportPayload] = await Promise.all([
-      fetchJson<{ items: TenantLevelModeRecord[] }>('/api/beta-trial/tenant-modes'),
-      fetchJson<{ items: BetaTrialRunRecord[] }>('/api/beta-trial/runs?mismatchOnly=true'),
-      fetchJson<BetaTrialReport>('/api/beta-trial/reports/daily'),
+      fetchJson<{ items: TenantLevelModeRecord[] }>(
+        `/api/beta-trial/tenant-modes?tenantId=${encodeURIComponent(tenantId)}`,
+      ),
+      fetchJson<{ items: BetaTrialRunRecord[] }>(
+        `/api/beta-trial/runs?mismatchOnly=true&tenantId=${encodeURIComponent(tenantId)}`,
+      ),
+      fetchJson<BetaTrialReport>(
+        `/api/beta-trial/reports/daily?tenantId=${encodeURIComponent(tenantId)}`,
+      ),
     ]);
     setModes(modePayload.items);
     setRuns(runPayload.items);
@@ -135,7 +145,8 @@ export default function BetaTrialPage() {
         <p className="section-label">Beta trial</p>
         <h1>真实数据里先影子跑一圈。</h1>
         <p>
-          支持 shadow、assist、enforce 三种模式，用人工结果对照 Agent 输出，观察误杀、漏判和依据质量。
+          支持 shadow、assist、enforce 三种模式，用人工结果对照 Agent
+          输出，观察误杀、漏判和依据质量。
         </p>
       </section>
 
@@ -148,35 +159,38 @@ export default function BetaTrialPage() {
             <p className="section-label">Tenant mode</p>
             <h2>租户模式配置</h2>
           </div>
-          <form className="rule-form" onSubmit={submitMode}>
-            <label>
-              <span>tenantId</span>
-              <input
-                required
-                value={tenantId}
-                onChange={(event) => setTenantId(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>运行模式</span>
-              <select value={mode} onChange={(event) => setMode(event.target.value as BetaTrialMode)}>
-                {(Object.keys(modeCopy) as BetaTrialMode[]).map((entry) => (
-                  <option key={entry} value={entry}>
-                    {modeCopy[entry]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="submit-button submit-button--inline" type="submit">
-              保存模式
-            </button>
-          </form>
+          {auth.can('runtime:write') ? (
+            <form className="rule-form" onSubmit={submitMode}>
+              <label>
+                <span>tenantId</span>
+                <input required value={tenantId} readOnly />
+              </label>
+              <label>
+                <span>运行模式</span>
+                <select
+                  value={mode}
+                  onChange={(event) => setMode(event.target.value as BetaTrialMode)}
+                >
+                  {(Object.keys(modeCopy) as BetaTrialMode[]).map((entry) => (
+                    <option key={entry} value={entry}>
+                      {modeCopy[entry]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button className="submit-button submit-button--inline" type="submit">
+                保存模式
+              </button>
+            </form>
+          ) : null}
           <div className="ops-list">
             {modes.map((item) => (
               <article key={item.tenantId}>
                 <strong>{item.tenantId}</strong>
                 <span>{modeCopy[item.mode]}</span>
-                <small>{item.enabled ? 'enabled' : 'disabled'} · {item.updatedAt}</small>
+                <small>
+                  {item.enabled ? 'enabled' : 'disabled'} · {item.updatedAt}
+                </small>
               </article>
             ))}
             {modes.length === 0 ? <p className="empty-state">暂无显式租户模式。</p> : null}

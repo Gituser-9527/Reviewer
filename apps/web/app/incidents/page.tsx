@@ -1,5 +1,8 @@
 'use client';
 
+import { authenticatedFetch } from '../auth/client';
+
+
 import { useEffect, useState, type FormEvent } from 'react';
 
 interface EmergencySwitch {
@@ -40,7 +43,7 @@ const switchCopy: Record<EmergencySwitch['key'], string> = {
 };
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await authenticatedFetch(url, init);
   if (!response.ok) throw new Error(`请求失败（HTTP ${response.status}）`);
   return (await response.json()) as T;
 }

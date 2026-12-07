@@ -56,6 +56,7 @@ try {
   logPhase('fixture-opened');
   popup = await context.newPage(); await popup.goto(`chrome-extension://${extensionId}/popup.html`); await popup.waitForSelector('#extract'); await popup.locator('summary').click();
   logPhase('popup-opened');
+  await popup.locator('#devEnabled').check();
   await popup.locator('#apiBaseUrl').fill(baseUrl); await popup.locator('#tenantId').fill('e2e-tenant'); await popup.locator('#accessToken').fill('e2e-placeholder');
   logPhase('configuration-ready');
   await source.bringToFront(); await popup.locator('#extract').click();

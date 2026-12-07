@@ -1,10 +1,6 @@
 import type { AuditResult, JobPostingInput } from '@job-compliance/shared';
 import type { FastifyInstance } from 'fastify';
-import {
-  defaultAuditJob,
-  toCoreInput,
-  type AuditJobHandler,
-} from '../audit/routes.js';
+import { defaultAuditJob, toCoreInput, type AuditJobHandler } from '../audit/routes.js';
 import { auditJobRequestSchema, type AuditJobRequest } from '../audit/schemas.js';
 import type { AuditRunStore } from '../audit/store.js';
 import type { AuthServices } from '../auth/service.js';
@@ -160,7 +156,10 @@ export function registerPerformanceRoutes(
           () => auditJob(coreInput, item.request, runtime),
           () => defaultAuditJob(coreInput, item.request, runtime),
         );
-        await persistAuditResult({ result, coreInput, request: item.request, startedAt }, dependencies);
+        await persistAuditResult(
+          { result, coreInput, request: item.request, startedAt },
+          dependencies,
+        );
         dependencies.services.costTrackingService.recordAudit({
           tenantId: item.request.tenantId,
           ...(apiKeyContext === undefined ? {} : { apiKeyId: apiKeyContext.apiKeyId }),
@@ -184,6 +183,7 @@ export function registerPerformanceRoutes(
   });
 
   app.get('/api/audit/batch/:id', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'audit:read');
     const params = batchParamsSchema.parse(request.params);
     const batch = dependencies.services.queueService.getBatch(params.id);
     if (batch === undefined) {
@@ -196,6 +196,7 @@ export function registerPerformanceRoutes(
   });
 
   app.get('/api/audit/batch/:id/items', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'audit:read');
     const params = batchParamsSchema.parse(request.params);
     const batch = dependencies.services.queueService.getBatch(params.id);
     if (batch === undefined) {
@@ -208,28 +209,38 @@ export function registerPerformanceRoutes(
   });
 
   app.get('/api/audit/batch/:id/export', async (request, reply) => {
+    dependencies.authServices?.authService.requirePermission(request, 'audit:read');
     const params = batchParamsSchema.parse(request.params);
     const query = batchExportQuerySchema.parse(request.query);
     const batch = dependencies.services.queueService.getBatch(params.id);
     if (batch === undefined) {
-      return reply.code(404).send(notFound(request.id, 'BATCH_NOT_FOUND', 'Batch audit job was not found.'));
+      return reply
+        .code(404)
+        .send(notFound(request.id, 'BATCH_NOT_FOUND', 'Batch audit job was not found.'));
     }
     dependencies.authServices?.authService.requireTenantAccess(request, batch.tenantId);
-    const results = (await Promise.all(batch.resultIds.map((id) => dependencies.auditRunStore.findById(id, batch.tenantId))))
-      .filter((item): item is AuditResult => item !== undefined);
+    const results = (
+      await Promise.all(
+        batch.resultIds.map((id) => dependencies.auditRunStore.findById(id, batch.tenantId)),
+      )
+    ).filter((item): item is AuditResult => item !== undefined);
     const items = dependencies.services.queueService.listBatchItems(params.id);
     const brandConfig = dependencies.productService?.getTenant(batch.tenantId)?.brandConfig ?? {};
     const csv = exportBatchAuditResultsCsv(
       batch,
       results,
-      items.filter((item) => item.status === 'failed').map((item) => ({
-        jobPostingId: item.jobPostingId,
-        ...(item.error === undefined ? {} : { error: item.error }),
-      })),
+      items
+        .filter((item) => item.status === 'failed')
+        .map((item) => ({
+          jobPostingId: item.jobPostingId,
+          ...(item.error === undefined ? {} : { error: item.error }),
+        })),
       {
         locale: query.locale,
         brand: {
-          ...(typeof brandConfig.displayName === 'string' ? { displayName: brandConfig.displayName } : {}),
+          ...(typeof brandConfig.displayName === 'string'
+            ? { displayName: brandConfig.displayName }
+            : {}),
           ...(typeof brandConfig.logoUrl === 'string' ? { logoUrl: brandConfig.logoUrl } : {}),
         },
       },

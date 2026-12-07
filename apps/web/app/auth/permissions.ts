@@ -1,5 +1,6 @@
 export const roles = [
   'SUPER_ADMIN',
+  'AUDIT_OPERATOR',
   'TENANT_ADMIN',
   'COMPLIANCE_MANAGER',
   'REVIEWER',
@@ -25,12 +26,18 @@ export const permissions = [
   'eval:delete',
   'global:manage',
   'audit_log:read',
+  'settings:read',
+  'settings:write',
+  'learning-feedback:read',
+  'learning-feedback:write',
+  'learning-feedback:review',
 ] as const;
 
 export type Permission = (typeof permissions)[number];
 
 export const permissionsByRole: Record<Role, Permission[]> = {
   SUPER_ADMIN: [...permissions],
+  AUDIT_OPERATOR: ['audit:read', 'audit:write'],
   TENANT_ADMIN: ['audit:read', 'review:read', 'eval:read'],
   COMPLIANCE_MANAGER: [
     'audit:read',
@@ -71,27 +78,30 @@ export type RouteKey =
 
 export const routePermissions: Record<RouteKey, Permission[]> = {
   '/': ['audit:read'],
-  '/overview': ['audit:read'],
+  '/overview': ['global:manage'],
   '/reviews': ['review:read'],
-  '/rules': ['rule:read'],
-  '/evals': ['eval:read'],
-  '/monitoring': ['runtime:read'],
-  '/settings': ['global:manage'],
-  '/red-team': ['eval:read'],
-  '/releases': ['rule:approve_publish'],
-  '/appeals': ['review:read'],
-  '/qa': ['review:read'],
-  '/uat': ['audit_log:read'],
+  '/rules': ['global:manage'],
+  '/evals': ['global:manage'],
+  '/monitoring': ['global:manage'],
+  '/settings': ['settings:read'],
+  '/red-team': ['global:manage'],
+  '/releases': ['global:manage'],
+  '/appeals': ['global:manage'],
+  '/qa': ['global:manage'],
+  '/uat': ['global:manage'],
   '/incidents': ['global:manage'],
   '/beta-launch': ['global:manage'],
   '/beta-trial': ['audit:read'],
-  '/pilot': ['audit:read'],
+  '/pilot': ['global:manage'],
   '/help-center': [],
   '/api-docs': [],
   '/landing': [],
 };
 
-export function hasPermission(userPermissions: readonly Permission[], permission: Permission): boolean {
+export function hasPermission(
+  userPermissions: readonly Permission[],
+  permission: Permission,
+): boolean {
   return userPermissions.includes(permission);
 }
 
@@ -99,9 +109,12 @@ export function hasAnyPermission(
   userPermissions: readonly Permission[],
   required: readonly Permission[],
 ): boolean {
-  return required.length === 0 || required.some((permission) => hasPermission(userPermissions, permission));
+  return (
+    required.length === 0 ||
+    required.some((permission) => hasPermission(userPermissions, permission))
+  );
 }
 
 export function normalizeRole(value: string | null | undefined): Role {
-  return roles.includes(value as Role) ? (value as Role) : 'SUPER_ADMIN';
+  return roles.includes(value as Role) ? (value as Role) : 'VIEWER';
 }

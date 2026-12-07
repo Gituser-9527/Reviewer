@@ -1,7 +1,7 @@
 'use client';
-
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -9,78 +9,89 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  hasAnyPermission,
-  hasPermission,
-  normalizeRole,
-  permissionsByRole,
-  type Permission,
-  type Role,
-} from './permissions';
-
-const storageKey = 'job-compliance-role';
-
+  authenticatedFetch,
+  loadWebSession,
+  logoutWebSession,
+  parseWebSession,
+  setWebSession,
+  subscribeWebSession,
+  type WebSession,
+} from './client';
+import { hasAnyPermission, hasPermission, type Permission, type Role } from './permissions';
 interface AuthContextValue {
   userId: string;
+  displayName: string;
   tenantId: string;
   role: Role;
   permissions: Permission[];
-  setRole: (role: Role) => void;
+  status: 'loading' | 'authenticated' | 'anonymous';
   can: (permission: Permission) => boolean;
   canAny: (required: readonly Permission[]) => boolean;
-  authHeaders: () => HeadersInit;
-  fetchWithAuth: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  fetchWithAuth: typeof authenticatedFetch;
+  refresh: () => Promise<void>;
+  logout: (all?: boolean) => Promise<void>;
+  switchTenant: (tenantId: string) => Promise<void>;
 }
-
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-
 export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
-  // Keep the server and first client render identical; restore persisted demo state after hydration.
-  const [role, setRoleState] = useState<Role>('SUPER_ADMIN');
-  const tenantId = 'tenant_demo';
-  const userId = `web_${role.toLowerCase()}`;
-  const currentPermissions = permissionsByRole[role];
-
-  useEffect(() => {
-    setRoleState(normalizeRole(window.localStorage.getItem(storageKey)));
+  const [session, setSession] = useState<WebSession | null>(null);
+  const [loading, setLoading] = useState(true);
+  const refresh = useCallback(async () => {
+    try {
+      setSession(await loadWebSession(true));
+    } catch {
+      setSession(null);
+    } finally {
+      setLoading(false);
+    }
   }, []);
-
-  const setRole = (nextRole: Role) => {
-    setRoleState(nextRole);
-    window.localStorage.setItem(storageKey, nextRole);
-  };
-
+  useEffect(() => {
+    const unsubscribe = subscribeWebSession((value) => {
+      setSession(value);
+      setLoading(false);
+    });
+    void refresh();
+    return unsubscribe;
+  }, [refresh]);
+  useEffect(() => {
+    if (session === null) return;
+    const timeout = setTimeout(
+      () => setWebSession(null),
+      Math.max(0, Date.parse(session.expiresAt) - Date.now()),
+    );
+    return () => clearTimeout(timeout);
+  }, [session]);
   const value = useMemo<AuthContextValue>(
     () => ({
-      userId,
-      tenantId,
-      role,
-      permissions: currentPermissions,
-      setRole,
-      can: (permission) => hasPermission(currentPermissions, permission),
-      canAny: (required) => hasAnyPermission(currentPermissions, required),
-      authHeaders: () => ({
-        'x-user-id': userId,
-        'x-user-role': role,
-        'x-tenant-id': tenantId,
-      }),
-      fetchWithAuth: (input, init = {}) => {
-        const headers = new Headers(init.headers);
-        headers.set('x-user-id', userId);
-        headers.set('x-user-role', role);
-        headers.set('x-tenant-id', tenantId);
-        return fetch(input, { ...init, headers });
+      userId: session?.userId ?? '',
+      displayName: session?.displayName ?? session?.userId ?? '',
+      tenantId: session?.tenantId ?? '',
+      role: session?.role ?? 'VIEWER',
+      permissions: session?.permissions ?? [],
+      status: loading ? 'loading' : session === null ? 'anonymous' : 'authenticated',
+      can: (permission) => session !== null && hasPermission(session.permissions, permission),
+      canAny: (required) => session !== null && hasAnyPermission(session.permissions, required),
+      fetchWithAuth: authenticatedFetch,
+      refresh,
+      logout: logoutWebSession,
+      switchTenant: async (tenantId) => {
+        const response = await authenticatedFetch('/api/auth/switch-tenant', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ tenantId }),
+        });
+        const next = response.ok ? parseWebSession(await response.json()) : null;
+        if (next === null) throw new Error('无法切换到该租户。');
+        setWebSession(next);
+        window.location.reload();
       },
     }),
-    [currentPermissions, role, tenantId, userId],
+    [loading, refresh, session],
   );
-
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
-
 export function useAuth() {
   const context = useContext(AuthContext);
-  if (context === undefined) {
-    throw new Error('useAuth must be used within AuthProvider.');
-  }
+  if (context === undefined) throw new Error('useAuth must be used within AuthProvider.');
   return context;
 }
